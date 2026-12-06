@@ -10,9 +10,9 @@ authors:
 repository-code: "https://github.com/Idevsec/creduent"
 url: "https://www.idevsec.com"
 license: Apache-2.0
-version: "2.4.0"
+version: "2.5.0"
 doi: "10.5281/zenodo.24595529"
-date-released: "2026-11-28"
+date-released: "2026-12-07"
 keywords:
   - creduent
   - autonomous-ai-agents
