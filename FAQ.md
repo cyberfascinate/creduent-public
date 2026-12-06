@@ -143,11 +143,12 @@ If an agent behaves unexpectedly, overrides its system controls, or is hijacked 
 |:---|:---|:---|
 | Python | `pip install creduent` | [github.com/idevsec/creduent-python](https://github.com/idevsec/creduent-python) |
 | JavaScript / TypeScript | `npm install @idevsec/creduent` | [github.com/idevsec/creduent-js](https://github.com/idevsec/creduent-js) |
+| Rust | `cargo add creduent` | [github.com/idevsec/creduent-rs](https://github.com/idevsec/creduent-rs) |
 | CLI Tool | `npm install -g @idevsec/creduent-cli` | [github.com/idevsec/creduent-cli](https://github.com/idevsec/creduent-cli) |
 
 ### Does Creduent integrate with agent frameworks?
 
-Yes. Creduent offers native integrations and helper modules for major agentic frameworks out-of-the-box: CrewAI, LangGraph, and AutoGen in Python; and Vercel AI SDK and LangGraph JS in JavaScript/TypeScript.
+Yes. Creduent offers native integrations and helper modules for major agentic frameworks out-of-the-box: CrewAI, LangGraph, and AutoGen in Python; Vercel AI SDK and LangGraph JS in JavaScript/TypeScript; and Rig, `rmcp`, `langchain-rust`, AutoAgents, and Tower in Rust.
 
 ### What Python version is required?
 

@@ -30,6 +30,7 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 * [x] **`pip install creduent`**: Python SDK with `sign()`, `verify()`, `register()`, and `attest()` as first-class methods.
 * [x] **`agent://` URI public resolver**: Any client can resolve `agent://<namespace>/<name>` to a live `agent.json` without knowing the host domain.
 * [x] **JavaScript/TypeScript SDK**: `npm install @idevsec/creduent` for MCP hosts running Node.
+* [x] **Rust SDK (`creduent-rs`)**: `cargo add creduent` (`crates.io`) with full `v2.5.0` cryptographic, `next_key_hash`, `tool_schema_hash`, `evaluate_admission`, DID, CDT, and Rig/`rmcp` integration parity.
 * [x] **Auto-renewal daemon**: Lightweight background process for agents to automatically re-attest 30 days before expiry.
 * [x] **Webhook notifications**: POST notifications to a configured URL on registration, revocation, and expiry.
 * [x] **Developer dashboard**: Web UI at `creduent.idevsec.com/dashboard` to manage registered agents, view attestation status, and rotate keys.

@@ -136,5 +136,11 @@ Because the Creduent Protocol is split across multiple specialized repositories,
   * **[Intermediate] Verifier Caching:** Implement thread-safe local caching wrappers for agent attestation lookups.
   * **[Advanced] Delegation (CREDUENT-007):** Implement the `sign_delegation` reference method to generate JCS-signed delegation tokens and bind to trace contexts.
 
+### Rust SDK (`creduent-rs`)
+* **Focus:** High-performance Ed25519 + RFC 8785 JCS verification, `evaluate_admission`, SSRF IP pinning, and Rust AI-agent/MCP adapters (`rig`, `rmcp`, `langchain_rust`, `autoagents`, `tower`).
+* **Active Tasks:**
+  * **[Intermediate] Feature-Gated Adapters:** Maintain optional `http` (`reqwest` + `tokio`) resolution and lightweight framework adapters.
+  * **[Intermediate] Cross-SDK Interop:** Keep `creduent-rs` test vectors aligned with `creduent-js` and `creduent-python`.
+
 To begin, clone the respective child repository and refer to their local `CONTRIBUTING.md` for specific environment setup and local verification/testing guidelines.
 

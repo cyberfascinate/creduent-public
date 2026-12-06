@@ -323,7 +323,15 @@ Functions: `resolveAgent()`, `verifyAgent()`, `registerAgent()`
 Types: `AgentRecord`, `RegisterPayload`, `ClientOptions`  
 Source: https://github.com/idevsec/creduent-js
 
-### 8.3 CLI Tool (JavaScript / TypeScript)
+### 8.3 Rust SDK
+```bash
+cargo add creduent
+```
+Functions: `sign_document()`, `verify_document()`, `verify_key_rotation()`, `verify_tool_schema_pin()`, `evaluate_admission()`  
+Types: `VerifyResult`, `AdmissionRequest`, `AdmissionResult`, `KeyPair`  
+Source: https://github.com/idevsec/creduent-rs
+
+### 8.4 CLI Tool (JavaScript / TypeScript)
 ```bash
 npm install -g @idevsec/creduent-cli
 ```

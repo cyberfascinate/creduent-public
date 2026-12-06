@@ -1,6 +1,6 @@
 # Creduent: Open Standard for AI Agent Identity & Trust
 
-[![Protocol Version](https://img.shields.io/badge/protocol-v2.4.0-cyan)](https://idevsec.com/creduent)
+[![Protocol Version](https://img.shields.io/badge/protocol-v2.5.0-cyan)](https://idevsec.com/creduent)
 [![IANA URI Scheme](https://img.shields.io/badge/IANA-creduent%3A%2F%2F%20(CRI%201045)-purple)](https://www.iana.org/assignments/uri-schemes/prov/creduent)
 [![IETF Draft](https://img.shields.io/badge/IETF-draft--02-blue)](https://datatracker.ietf.org/doc/draft-kanojia-creduent-agent-uri/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://idevsec.com/creduent/licensing)
@@ -9,6 +9,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17202/badge)](https://www.bestpractices.dev/projects/17202)
 [![Python SDK](https://img.shields.io/pypi/v/creduent.svg?label=pip%20install%20creduent&color=blue)](https://pypi.org/project/creduent/)
 [![JS SDK](https://img.shields.io/npm/v/@idevsec/creduent.svg?label=npm%20install%20%40idevsec%2Fcreduent&color=blue)](https://www.npmjs.com/package/@idevsec/creduent)
+[![Rust SDK](https://img.shields.io/crates/v/creduent.svg?label=cargo%20add%20creduent&color=orange)](https://crates.io/crates/creduent)
 
 **Creduent** is the open standard for cryptographic identity and trust verification of autonomous AI agents.
 It defines how agents publish signed identity documents (`creduent.json`, with legacy `agent.json` fallback), bind them to internet domains via DNS TXT records, and register with a public attestation registry.
@@ -99,6 +100,11 @@ pip install creduent
 ### JavaScript / TypeScript SDK
 ```bash
 npm install @idevsec/creduent
+```
+
+### Rust SDK
+```bash
+cargo add creduent
 ```
 
 ### CLI Tool
@@ -201,6 +207,7 @@ Contributions to the Creduent Protocol standards and reference implementations a
 | Registry Dashboard | https://creduent.idevsec.com/dashboard |
 | Python SDK (PyPI) | https://pypi.org/project/creduent/ |
 | JavaScript SDK (npm) | https://www.npmjs.com/package/@idevsec/creduent |
+| Rust SDK (crates.io) | https://crates.io/crates/creduent |
 | CLI Tool (npm) | https://www.npmjs.com/package/@idevsec/creduent-cli |
 
 ## Security & Hardening
@@ -215,8 +222,8 @@ The Creduent Registry includes several security guarantees and resilience safegu
 - **Fail-Closed Validation:** If an agent's attestation timestamp or expiration date fails to parse due to corruption or malicious payload tempering, the verification pipeline defaults to marking the attestation as `expired` (`expired = True`).
 - **Serverless Rate Limiting Guard:** To prevent clients from bypassing rate limits in stateless environments (like Vercel serverless functions where in-memory fallback databases are wiped during container cold starts), the registry explicitly raises an `HTTP 500` error if Upstash Redis credentials are not configured.
 - **Canonical JCS Serialization:** All cryptographic signature validations use unified JSON Canonicalization Scheme (JCS) encoding wrappers compliant with RFC 8785 to avoid formatting discrepancies.
-- **Pre-Rotation Key Commitment (`next_key_hash`):** Optional SHA-256 key commitment (`sha256:<64-hex>`) in `creduent.json` (`CREDUENT-001`) enabling verifiers to validate planned key rotation continuity even under joint DNS and origin compromise via `verifyKeyRotation` (`creduent-js`) and `verify_key_rotation` (`creduent-python`).
-- **Tool-Schema Hash Pinning (`tool_schema_hash`) & Admission Gate (`evaluate_admission`):** Optional JCS-canonicalized `tool_schema_hash` (`MCP03` rug-pull protection) paired with a deterministic single-call admission gate (`allow | require_approval | deny`) in both JS/TS (`evaluateAdmission`) and Python (`evaluate_admission`) SDKs.
+- **Pre-Rotation Key Commitment (`next_key_hash`):** Optional SHA-256 key commitment (`sha256:<64-hex>`) in `creduent.json` (`CREDUENT-001`) enabling verifiers to validate planned key rotation continuity even under joint DNS and origin compromise via `verifyKeyRotation` (`creduent-js`) and `verify_key_rotation` (`creduent-python`, `creduent-rs`).
+- **Tool-Schema Hash Pinning (`tool_schema_hash`) & Admission Gate (`evaluate_admission`):** Optional JCS-canonicalized `tool_schema_hash` (`MCP03` rug-pull protection) paired with a deterministic single-call admission gate (`allow | require_approval | deny`) across JS/TS (`evaluateAdmission`), Python (`evaluate_admission`), and Rust (`evaluate_admission`) SDKs.
 - **SSRF Prevention in Webhooks:** All outbound webhook alerts go through rigorous IP validation filters (`safe_requests_post`) that drop private, loopback, and local IP ranges, preventing Server-Side Request Forgery.
 - **Authorized Webhook Queries:** Retrieval of registered webhook URLs via `/webhook/{agent_id}` is restricted to authorized administrators (requiring the `CREDUENT-ADMIN-KEY` token) to prevent metadata information leaks.
 - **CLI Admin Integration:** The developer CLI automatically forwards administrative credentials from the environment, ensuring seamless operation for authorized operators without exposing public lookup endpoints.
@@ -230,4 +237,4 @@ Creduent's licensing model is designed to maximize community adoption and intero
 
 * **Protocol Specification:** The Creduent Protocol specifications (including standard documents `CREDUENT-001` through `CREDUENT-007` located in the `standards/` directory) are open, public-domain standards. Anyone is free to implement the protocol, build custom registries, or design compatible clients without any license restrictions or royalties.
 
-* **Reference Implementation, SDKs & CLIs:** All Creduent software assets (including the Python SDK, JavaScript/TypeScript SDK (`@idevsec/creduent`), CLI Tool (`@idevsec/creduent-cli`), MCP Server, and reference registry source code) are licensed under the **[Apache License 2.0](LICENSE)**.
+* **Reference Implementation, SDKs & CLIs:** All Creduent software assets (including the Python SDK (`creduent`), JavaScript/TypeScript SDK (`@idevsec/creduent`), Rust SDK (`creduent` on crates.io), CLI Tool (`@idevsec/creduent-cli`), MCP Server, and reference registry source code) are licensed under the **[Apache License 2.0](LICENSE)**.

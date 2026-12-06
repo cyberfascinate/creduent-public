@@ -25,6 +25,11 @@ pip install creduent
 npm install @idevsec/creduent
 ```
 
+**Rust:**
+```bash
+cargo add creduent
+```
+
 **CLI Tool (Global):**
 ```bash
 npm install -g @idevsec/creduent-cli
