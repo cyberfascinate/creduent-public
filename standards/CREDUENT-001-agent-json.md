@@ -68,6 +68,8 @@ Creduent v2.0 separates identity attributes from transient policies:
 |:---|:---|:---|
 | `issued_at` | String | RFC 3339 UTC timestamp of document creation. |
 | `protocol` | String | (Optional) Transport protocol hint for the agent endpoint. One of: `"mcp"`, `"a2a"`, `"openapi"`, `"grpc"`, `"ws"`. |
+| `next_key_hash` | String | (Optional) Pre-rotation key commitment (`sha256:<64-hex>` of the next `ed25519:<base64>` public key). In v2.0, may be placed inside `identity.next_key_hash` or at top level. |
+| `tool_schema_hash` | String | (Optional) SHA-256 commitment (`sha256:<64-hex>`) over the RFC 8785 JCS canonicalized MCP/agent tool definitions array (`MCP03` rug-pull protection). In v2.0, may be placed inside `policy.tool_schema_hash` or at top level. |
 | `observability_provider` | String | (Optional) The observability platform the agent uses (e.g., `"langfuse"`). |
 | `trace_url` | String | (Optional) Public URL to view the agent's trace logs (e.g., Langfuse session URL). |
 

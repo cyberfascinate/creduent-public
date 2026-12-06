@@ -74,6 +74,11 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 * [x] **Dynamic Cache-Control Max-Age Tuning**: Parse HTTP `Cache-Control: max-age=N` headers dynamically in SDK LRU caches to accurately bound key compromise residual risk windows.
 * [x] **Administrative Owner Metadata Validation**: Standardize `identity.owner` validation for WHOIS-style administrative contact URIs (`mailto:` and `https://`).
 * [x] **Automated Registry Polling & Health-Sync Daemon**: Server-side background worker (`/api/cron/health-sync`) that periodically re-verifies registered `agent.json` endpoints to auto-sync verified metadata updates or mark unreachable/tampered agents.
+* [x] **`creduent audit` CLI Diagnostic Engine**: Shipped native terminal command (`creduent audit <domain|uri> [--json]`) in `creduent-cli#18` checking DNSSEC (`_creduent`), `creduent://` resolution, Ed25519 JCS signatures, `protocol` hints, endpoint latency, and registry attestation.
+* [x] **Transport Protocol Typing Hints**: Formalized optional `protocol: "mcp" | "a2a" | "openapi" | "grpc" | "ws"` hints in `CREDUENT-001`, JSON schemas, `creduent-js`, and `creduent-python`.
+* [x] **Pre-Rotation Key Commitment (`next_key_hash`)**: Added optional `sha256:<64-hex>` pre-rotation commitment to `CREDUENT-001`, JSON schemas, `computeNextKeyHash`/`verifyKeyRotation` (`creduent-js`), and `compute_next_key_hash`/`verify_key_rotation` (`creduent-python`).
+* [x] **Tool-Schema Hash Pinning (`tool_schema_hash`)**: Added JCS-canonicalized tool-schema pinning (`MCP03` rug-pull protection) in `CREDUENT-001`, JSON schemas, `verifyToolSchemaPin` (`creduent-js`), and `verify_tool_schema_pin` (`creduent-python`).
+* [x] **Deterministic Admission Gate (`evaluate_admission`)**: Implemented single-call `allow` / `require_approval` / `deny` policy enforcement (`evaluateAdmission` in `creduent-js`, `evaluate_admission` in `creduent-python`) combining identity, DNSSEC, tool-schema pinning, CDT delegation, and `ProvenanceGuard`.
 
 ---
 
@@ -89,13 +94,17 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 * [x] **Universal Provider & Headless CLI Provisioning**: Built native discovery (`_domainconnect.<domain>`) and 1-click browser flow in Creduent CLI (`creduent dns`, `--auto-dns`), with direct Cloudflare REST API fallback (`--cloudflare-token`) for headless CI/CD automation across Cloudflare, GoDaddy, 1&1 IONOS, and WordPress.com.
 * [x] **Upstream Domain-Connect Registry Catalog Merge**: Upstream integration of `idevsec.com.creduent-agent-identity.json` into official `Domain-Connect/Templates` repository (Merged in PR [#3101](https://github.com/Domain-Connect/Templates/pull/3101)) for universal global provider recognition.
 * [ ] **Confidential Computing & TPM Attestation**: Design registry workflows to verify virtual Trusted Platform Module (vTPM) quotes and Intel SGX/AWS Nitro enclave measurements, introducing a "Hardware-Attested" trust level.
-* [ ] **SDK Cryptographic Delegation & PoP Verification**: Implement recursive client-side delegation verification (`sign_delegation` and `verify_delegation_chain`) with PoP header signing in both JS/TS and Python SDKs.
+* [x] **SDK Cryptographic Delegation & PoP Verification**: Implemented recursive client-side delegation verification (`sign_delegation` and `verify_delegation_chain`) with PoP header signing in both JS/TS and Python SDKs.
 * [ ] **Zero-Trust Gateway Integration**: Implement reference middlewares for LLM Gateways (Bifrost, CyberArk) and MCP Gateways to dynamically scope API keys and enforce mandatory PoP signatures based on CDTs.
 * [ ] **Federated attestation**: Support third-party attesters (e.g., security auditors, compliance bodies, LLM providers) issuing custom attestations.
 * [ ] **Cross-Registry Root-and-Node Trust (CREDUENT-005)**: Implement the Parent-and-Child federation model, establishing `creduent.idevsec.com` as the default Root Registry that attests and federates enterprise Node registries.
-* [ ] **Formal RFC**: Submit CREDUENT-001/008 as formal open RFCs to the IETF or equivalent standard bodies.
+* [x] **Formal RFC Submission**: Submitted Internet-Draft `draft-kanojia-creduent-agent-uri-02` to the IETF Datatracker.
 * [ ] **Enterprise Node Registry**: Package a self-hostable, SOC2-compliant Creduent Node registry for private enterprise agent fleets, attested by the global Root Registry.
-* [ ] **`agent://` IANA registration**: Formal IANA registration of the `agent://` URI scheme.
+* [x] **`creduent://` IANA Registration (`#1497681` / CRI 1045)**: Completed IANA registration for the canonical `creduent://` URI scheme (CRI Scheme Number 1045); separate expert review active for `#1498212` (DNS Underscore `_creduent`) and `#1498213` (Well-Known URI `creduent.json`).
+* [ ] **IANA Well-Known & DNS Underscore Finalization (`#1498212`, `#1498213`)**: Complete expert review and achieve formal registration in the IANA Well-Known URIs registry and DNS Underscore Node Names registry.
+* [x] **Upstream SchemaStore, MCP Registry & OpenSSF/Zenodo**: Merged `creduent.json` JSON Schema (`SchemaStore/schemastore#6746`), published `io.github.idevsec/creduent` (`v2.4.1`) on Official MCP Registry, and enabled OpenSSF Best Practices + Zenodo DOI (`10.5281/zenodo.24595529`).
+* [x] **Zero-Secret OIDC Release & DCO Enforcement**: Configured credential-free PyPI and npm (`--provenance`) OIDC Trusted Publishing (`release.yml`) and automated DCO verification (`dco.yml`) across `creduent-python` and `creduent-js`.
+* [x] **W3C Agent Identity CG Participation**: Joined `w3c-cg/agent-identity` and `w3c-ccg` on behalf of IDevSec to align `creduent://` (IANA CRI 1045), `did:creduent`, and DNSSEC-bound `creduent.json` with cross-organizational agent identity standards.
 * [ ] **MCP marketplace integration**: Verification requirement integration with major MCP marketplaces.
 
 ---

@@ -36,6 +36,16 @@
       ],
       "description": "Optional transport protocol hint for the agent endpoint"
     },
+    "next_key_hash": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Optional pre-rotation commitment: sha256:<hex> of the next ed25519:<base64> public key"
+    },
+    "tool_schema_hash": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Optional SHA-256 hash of JCS-canonicalized tool definitions (MCP03 rug-pull protection)"
+    },
     "agent_id": {
       "type": "string",
       "pattern": "^(creduent|agent):\\/\\/[a-zA-Z0-9.-]+(:[0-9]+)?(\\/[a-zA-Z0-9._~:\\/?#\\[\\]@!$&'()*+,;=-]*)?$",

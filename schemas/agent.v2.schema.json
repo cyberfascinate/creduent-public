@@ -63,6 +63,11 @@
         "delegated_from": {
           "type": "string",
           "description": "Placeholder property for forward compatibility with delegation chains in v2"
+        },
+        "next_key_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Optional pre-rotation commitment: sha256:<hex> of the next ed25519:<base64> public key"
         }
       }
     },
@@ -79,6 +84,11 @@
           },
           "uniqueItems": true,
           "description": "Exposed semantic tags of agent functionality"
+        },
+        "tool_schema_hash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Optional SHA-256 hash of JCS-canonicalized tool definitions (MCP03 rug-pull protection)"
         }
       }
     },
