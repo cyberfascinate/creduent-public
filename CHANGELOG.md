@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-07
+
+### Added
+- **Code-Execution Sandbox Guard (All 3 SDKs + Roadmap)**:
+  - Standardized host-side Creduent enforcement for sandboxed code execution (V8 isolates, containers, WASM) across Python, JS/TS, and Rust (`evaluate_sandbox_call` / `evaluateSandboxCall`).
+  - Marked `Code-Execution Sandbox Guard` and `Rust SDK (creduent-rs)` complete in `ROADMAP.md`.
+  - Added Example 20 (`Code-Execution Sandbox Guard`) in `EXAMPLES.md` covering Rust, Python, and JS/TS host-side enforcement.
+
 ## [2.5.0] - 2026-12-06
 
 ### Added

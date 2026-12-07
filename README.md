@@ -1,6 +1,6 @@
 # Creduent: Open Standard for AI Agent Identity & Trust
 
-[![Protocol Version](https://img.shields.io/badge/protocol-v2.5.0-cyan)](https://idevsec.com/creduent)
+[![Protocol Version](https://img.shields.io/badge/protocol-v2.6.0-cyan)](https://idevsec.com/creduent)
 [![IANA URI Scheme](https://img.shields.io/badge/IANA-creduent%3A%2F%2F%20(CRI%201045)-purple)](https://www.iana.org/assignments/uri-schemes/prov/creduent)
 [![IETF Draft](https://img.shields.io/badge/IETF-draft--02-blue)](https://datatracker.ietf.org/doc/draft-kanojia-creduent-agent-uri/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://idevsec.com/creduent/licensing)
@@ -111,6 +111,9 @@ cargo add creduent
 ```bash
 npm install -g @idevsec/creduent-cli
 ```
+
+### Code-Execution Sandbox Guard (All 3 SDKs)
+All three SDKs (`creduent` Python, `@idevsec/creduent` JS/TS, and `creduent` Rust) ship `evaluate_sandbox_call` / `evaluateSandboxCall` to enforce host-side document verification, CDT delegation checks, SSRF URL pinning, admission gating, and host-signed `PoP` headers around sandboxed code execution (V8 isolates, containers, WASM). See [Example 20 in EXAMPLES.md](EXAMPLES.md#example-20-code-execution-sandbox-guard-rust-python-jsts).
 
 ## MCP Integration
 
