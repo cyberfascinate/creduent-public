@@ -97,6 +97,8 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 * [ ] **Confidential Computing & TPM Attestation**: Design registry workflows to verify virtual Trusted Platform Module (vTPM) quotes and Intel SGX/AWS Nitro enclave measurements, introducing a "Hardware-Attested" trust level.
 * [x] **SDK Cryptographic Delegation & PoP Verification**: Implemented recursive client-side delegation verification (`sign_delegation` and `verify_delegation_chain`) with PoP header signing in both JS/TS and Python SDKs.
 * [ ] **Zero-Trust Gateway Integration**: Implement reference middlewares for LLM Gateways (Bifrost, CyberArk) and MCP Gateways to dynamically scope API keys and enforce mandatory PoP signatures based on CDTs.
+* [x] **Rust SDK (`creduent-rs`)**: Published `creduent v2.5.0` on `crates.io` (`cargo add creduent`) with full Ed25519 + RFC 8785 JCS, `next_key_hash`, `tool_schema_hash`, `evaluate_admission`, DID, CDT/PoP, IBRL, SSRF IP pinning, and `rig` / `rmcp` / `langchain-rust` / `autoagents` / `tower` adapters.
+* [x] **Code-Execution Sandbox Guard**: Standardized host-side Creduent enforcement across Python, JS/TS, and Rust SDKs for sandboxed code execution (V8 isolates, containers, WASM), combining `verify_document`, `verify_delegation_chain`, `assert_safe_target_url` SSRF IP-pinning, host-signed `PoP` headers, and `evaluate_admission` gating.
 * [ ] **Federated attestation**: Support third-party attesters (e.g., security auditors, compliance bodies, LLM providers) issuing custom attestations.
 * [ ] **Cross-Registry Root-and-Node Trust (CREDUENT-005)**: Implement the Parent-and-Child federation model, establishing `creduent.idevsec.com` as the default Root Registry that attests and federates enterprise Node registries.
 * [x] **Formal RFC Submission**: Submitted Internet-Draft `draft-kanojia-creduent-agent-uri-02` to the IETF Datatracker.
@@ -113,7 +115,9 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 ## Phase 6 - Infrastructure
 **Goal:** Creduent is to agents what TLS is to HTTPS, invisible, universal, assumed.
 * [ ] Creduent becomes a standard requirement in enterprise AI procurement checklists.
+* [ ] **Accredited Node & Attester Program**: Establish an open accreditation framework for cloud providers, IAM vendors, and security auditors operating federated Node registries under the Root.
+* [ ] **Neutral Root Operations & Transparency Logs**: Operate multi-region, vendor-neutral root registry infrastructure backed by public append-only transparency logs and published SLAs.
+* [ ] **IETF Proposed Standard RFC Advancement**: Advance `draft-kanojia-creduent-agent-uri` through IETF Working Group review to Proposed Standard RFC status.
 * [ ] **Cyber Insurance Compliance Standard**: Partner with security underwriters to validate compliance boundaries, reducing liability premiums for Creduent-certified agent deployments.
 * [ ] LLM providers (Anthropic, OpenAI, Google) reference Creduent in their agent hosting documentation.
-* [ ] **Cross-chain attestation bridges**: On-chain verifiable agent identity for Web3/decentralized agent ecosystems.
 * [ ] **Community Stewardship**: Establish an independent governance body, open membership, and transition protocol stewardship from IDevSec to the community.

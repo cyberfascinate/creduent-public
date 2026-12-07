@@ -493,6 +493,87 @@ print("ADK Verification Status:", verification_payload["status"])
 
 ---
 
+## Example 20: Code-Execution Sandbox Guard (Rust, Python, JS/TS)
+
+When agents use **sandboxed code execution** (generating and executing code inside a V8 isolate, container, or WASM sandbox instead of calling individual tool JSONs), enforce Creduent on the **sandbox host** wrapping code execution:
+
+1. Verify the calling agent (`verify_document` / `verify`) and its CDT delegation (`verify_delegation_chain`) before starting execution.
+2. Route sandboxed outbound requests through the host using `assert_safe_target_url` (SSRF IP-pinning) and host-signed `sign_pop_header` so generated code never holds raw private keys.
+3. Gate side effects with `evaluate_admission` (`allow` / `require_approval` / `deny`) outside the LLM context window.
+
+```rust
+// Rust Sandbox Host (`creduent` / `creduent-rs/examples/sandbox_guard.rs`)
+use creduent::{evaluate_sandbox_call, AdmissionDecision, SandboxCallRequest};
+
+let res = evaluate_sandbox_call(&SandboxCallRequest {
+    agent_doc: &worker_manifest,
+    expected_agent_id: Some("creduent://example.com/sandbox-worker"),
+    target_url: "https://api.example.com/v1/docs",
+    tool_name: "fetch_public_api",
+    reversibility_class: Some("read_only"),
+    observed_tools: Some(&tools),
+    is_registry_bound: true,
+    require_dnssec: false,
+    has_steward_approval: false,
+    cdt_chain: Some(&[cdt]),
+    required_capability: Some("search"),
+    trusted_delegator_keys: Some(&issuer_keys),
+    host_private_key: Some(&host_private_key),
+    http_method: Some("POST"),
+    token_id: Some("sandbox-call-1"),
+});
+assert!(res.allowed);
+assert_eq!(res.admission.decision, AdmissionDecision::Allow);
+```
+
+```python
+# Python Sandbox Host (`creduent` / `creduent-python/examples/sandbox_guard.py`)
+from creduent import evaluate_sandbox_call
+
+res = evaluate_sandbox_call(
+    agent_doc=worker_manifest,
+    target_url="https://api.example.com/v1/docs",
+    tool_name="fetch_public_api",
+    expected_agent_id="creduent://example.com/sandbox-worker",
+    reversibility_class="read_only",
+    observed_tools=tools,
+    is_registry_bound=True,
+    cdt_chain=[cdt],
+    required_capability="search",
+    trusted_delegator_keys=issuer_keys,
+    host_private_key=host_private_key,
+    http_method="POST",
+    token_id="sandbox-call-1",
+)
+assert res.allowed is True
+```
+
+```typescript
+// JS/TS Sandbox Host (`@idevsec/creduent` / `creduent-js/examples/sandbox_guard.mjs`)
+import { evaluateSandboxCall } from "@idevsec/creduent";
+
+const res = await evaluateSandboxCall({
+    agentDoc: workerManifest,
+    targetUrl: "https://api.example.com/v1/docs",
+    toolName: "fetch_public_api",
+    expectedAgentId: "creduent://example.com/sandbox-worker",
+    reversibilityClass: "read_only",
+    observedTools: tools,
+    is_registryBound: true,
+    cdtChain: [cdt],
+    requiredCapability: "search",
+    trustedDelegatorKeys: issuerKeys,
+    hostPrivateKeyPem: hostPrivateKey,
+    httpMethod: "POST",
+    tokenId: "sandbox-call-1",
+});
+console.log(res.allowed, res.decision); // true, "allow"
+```
+
+See the full runnable host guards in `creduent-rs/examples/sandbox_guard.rs`, `creduent-python/examples/sandbox_guard.py`, and `creduent-js/examples/sandbox_guard.mjs`.
+
+---
+
 For more details, see:
 - [QUICKSTART.md](QUICKSTART.md)
 - [SPEC.md](SPEC.md)
