@@ -1,43 +1,169 @@
+# Copyright 2026 IDevSec
+# Licensed under the Apache License, Version 2.0
+
+"""
+Open-Source Headless Enterprise Node Registry (CREDUENT-005).
+
+Strictly headless API-only server running as a federated Node (`role: "node"`)
+attested by a Root Registry (default: https://creduent.idevsec.com).
+"""
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
 import os
+import secrets
 import sys
 import time
-import secrets
-from datetime import datetime, timezone, timedelta
-from fastapi import FastAPI, HTTPException, Request, APIRouter, Response
-from fastapi.responses import HTMLResponse
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel
 
-# Add parent directory to path to allow importing from registry and creduent packages
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, BASE_DIR)
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
-from registry.store import (
-    save_attestation,
-    get_attestation,
-    revoke_agent,
-    list_agents,
-    is_redis_configured,
-    get_redis_client,
-    save_webhook,
-    get_webhook,
-    diagnose_redis,
-    save_challenge,
-    get_challenge,
-    delete_challenge,
+from creduent.crypto import canonicalize
+from creduent.verify import verify
+from registry.audit_log import record_audit_event, verify_audit_log_chain
+from registry.env_loader import load_local_env
+from registry.signer import (
+    get_registry_id,
+    get_registry_private_key,
+    get_registry_public_key,
+    sign_attestation,
+    sign_status_list,
+    verify_attestation,
+    verify_third_party_attestation,
 )
-from registry.signer import sign_attestation
-from registry.verifier import verify_agent_registration
-from registry.templates import RESOLVER_HTML, DASHBOARD_HTML, PLAYGROUND_HTML
-from creduent.utils import load_dotenv
+from registry.store import (
+    delete_challenge,
+    get_attestation,
+    get_challenge,
+    get_endorsements,
+    get_revoked_status_indices,
+    get_webhook,
+    is_redis_configured,
+    is_revoked,
+    list_agents,
+    revoke_agent,
+    save_attestation,
+    save_challenge,
+    save_endorsement,
+    save_webhook,
+)
+from registry.verifier import verify_agent_registration, verify_dns_txt
 
-# Load local environment variables if present
-load_dotenv()
+load_local_env()
 
-# Emit Redis diagnostics to Vercel function logs on cold start
-diagnose_redis()
-
-app = FastAPI(title="Creduent Attestation Registry", version="2.0.5")
+app = FastAPI(
+    title="Creduent Enterprise Node Registry",
+    version="2.7.0",
+    description="Open-source headless CREDUENT-005 Enterprise Node Registry (Apache 2.0)",
+)
 router = APIRouter()
+
+# In-memory IBRL sliding-window buckets
+_RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+def normalize_agent_uri(uri: str) -> str:
+    uri = uri.strip()
+    if uri.startswith("creduent:/") and not uri.startswith("creduent://"):
+        uri = "creduent://" + uri[len("creduent:/") :].lstrip("/")
+    elif uri.startswith("agent:/") and not uri.startswith("agent://"):
+        uri = "agent://" + uri[len("agent:/") :].lstrip("/")
+    return uri
+
+
+def _validate_https_url(raw_url: str) -> str:
+    parsed = urlparse(raw_url.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HTTPException(
+            status_code=400, detail="URL must use valid https:// scheme."
+        )
+    if parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="URL userinfo is not allowed.")
+    host = parsed.hostname.lower()
+    if host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254"} or host.endswith(  # nosec B104 - SSRF blocklist, not a socket bind
+        (".local", ".internal")
+    ):
+        raise HTTPException(status_code=400, detail="SSRF blocked: private/local host.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
+            raise HTTPException(
+                status_code=400, detail="SSRF blocked: non-public IP address."
+            )
+    except ValueError:
+        pass
+    return raw_url.strip().rstrip("/")
+
+
+def check_rate_limit(request: Request, agent_id: str | None = None):
+    """Identity-Based Rate Limiting (IBRL): higher quota for verified agents than raw IPs."""
+    limit = int(os.environ.get("CREDUENT_IBRL_AGENT_RPM", "120")) if agent_id else int(
+        os.environ.get("CREDUENT_IBRL_IP_RPM", "60")
+    )
+    key = f"agent:{agent_id}" if agent_id else f"ip:{request.client.host if request.client else 'unknown'}"
+    now = time.time()
+    window = [t for t in _RATE_BUCKETS.get(key, []) if now - t < 60.0]
+    if len(window) >= limit:
+        raise HTTPException(status_code=429, detail="Rate limit exceeded (IBRL).")
+    window.append(now)
+    _RATE_BUCKETS[key] = window
+
+
+def verify_admin_authorization(request: Request, payload_for_sig: str = ""):
+    """Enforces legacy CREDUENT-ADMIN-KEY or Ed25519 multisig quorum authorization."""
+    configured_key = os.environ.get("CREDUENT_ADMIN_KEY", "").strip()
+    provided_key = (
+        request.headers.get("CREDUENT-ADMIN-KEY")
+        or request.headers.get("X-Admin-Key")
+        or ""
+    ).strip()
+    if configured_key and provided_key and hmac.compare_digest(configured_key, provided_key):
+        return
+
+    multisig_raw = os.environ.get("CREDUENT_ADMIN_MULTISIG_KEYS", "").strip()
+    quorum = int(os.environ.get("CREDUENT_ADMIN_QUORUM", "2"))
+    keys_hdr = request.headers.get("CREDUENT-ADMIN-KEYS", "").strip()
+    sigs_hdr = request.headers.get("CREDUENT-ADMIN-SIGNATURES", "").strip()
+    ts_hdr = request.headers.get("CREDUENT-ADMIN-TIMESTAMP", "").strip()
+
+    if multisig_raw and keys_hdr and sigs_hdr:
+        allowed_keys = {k.strip() for k in multisig_raw.split(",") if k.strip()}
+        req_keys = [k.strip() for k in keys_hdr.split(",") if k.strip()]
+        req_sigs = [s.strip() for s in sigs_hdr.split(",") if s.strip()]
+        if len(req_keys) != len(req_sigs):
+            raise HTTPException(status_code=403, detail="Multisig keys/signatures count mismatch.")
+
+        msg = (payload_for_sig or f"{request.method}:{request.url.path}:{ts_hdr}").encode("utf-8")
+        verified = set()
+        for pub_str, sig_b64 in zip(req_keys, req_sigs):
+            if pub_str not in allowed_keys or not pub_str.startswith("ed25519:"):
+                continue
+            try:
+                pub_bytes = base64.b64decode(pub_str.split(":", 1)[1])
+                pub_key = ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes)
+                pub_key.verify(base64.b64decode(sig_b64), msg)
+                verified.add(pub_str)
+            except Exception:
+                continue
+        if len(verified) >= quorum:
+            return
+        raise HTTPException(
+            status_code=403,
+            detail=f"Multisig quorum not met ({len(verified)}/{quorum}).",
+        )
+
+    raise HTTPException(status_code=403, detail="Unauthorized admin operation.")
 
 
 class RegisterRequest(BaseModel):
@@ -46,32 +172,23 @@ class RegisterRequest(BaseModel):
     agent_json_url: str
 
 
-class RenewRequest(BaseModel):
-    agent_id: str
-    new_expires_at: str
-    signature: str
-
-
-class WebhookRegisterRequest(BaseModel):
-    agent_id: str
-    webhook_url: str
-    signature: str
-
-
-class AttestRequest(BaseModel):
+class DirectAttestRequest(BaseModel):
     agent_id: str
     domain: str
     public_key: str
+    capabilities: list[str] | None = None
+    owner: str | None = None
+    endpoint: str | None = None
 
 
-class AdminUpgradeRequest(BaseModel):
+class VerifyRequest(BaseModel):
+    document: dict
+    expected_agent_id: str | None = None
+
+
+class RenewRequest(BaseModel):
     agent_id: str
-    level: str  # "unverified" | "verified" | "trusted"
-
-
-class VerifyChallengeRequest(BaseModel):
-    agent_id: str
-    nonce: str
+    new_expires_at: str
     signature: str
 
 
@@ -81,888 +198,95 @@ class RecoveryOverrideRequest(BaseModel):
     new_public_key: str
 
 
-CHALLENGE_RATE_LIMIT_WINDOW = 60  # 1 minute
-CHALLENGE_RATE_LIMIT_MAX = 10
+class ThirdPartyAttestationRequest(BaseModel):
+    version: str | None = "1.0"
+    agent_id: str
+    attester_id: str
+    attester_public_key: str
+    claim_type: str
+    claims: dict = {}
+    evidence_url: str | None = None
+    issued_at: str | None = None
+    expires_at: str
+    signature: str
 
 
-def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+class WebhookRegisterRequest(BaseModel):
+    agent_id: str
+    webhook_url: str
+    signature: str
 
 
-# Rate limiting for open /register endpoint: 5 registrations per hour per IP
-REGISTER_RATE_LIMIT_WINDOW = 3600  # 1 hour
-REGISTER_RATE_LIMIT_MAX = 5
+class VerifyChallengeRequest(BaseModel):
+    agent_id: str
+    nonce: str
+    signature: str
 
 
-def check_register_rate_limit(request: Request):
-    """Rate limit open /register endpoint: max 5 per IP per hour."""
-    client_ip = get_client_ip(request)
-    if client_ip == "unknown":
-        return
-
-    if os.environ.get("VERCEL") == "1" and not is_redis_configured():
-        raise HTTPException(
-            status_code=500,
-            detail="Registry persistent storage / rate limiter is not configured.",
-        )
-
-    now = int(time.time())
-    key = f"reg_limit:{client_ip}"
-
-    if is_redis_configured():
-        try:
-            client = get_redis_client()
-            current = client.get(key)
-            if current is not None:
-                count = int(current)
-                if count >= REGISTER_RATE_LIMIT_MAX:
-                    raise HTTPException(
-                        status_code=429,
-                        detail="Too many registration requests. Max 5 per hour per IP.",
-                    )
-                client.incr(key)
-            else:
-                client.set(key, "1", ex=REGISTER_RATE_LIMIT_WINDOW)
-        except HTTPException:
-            raise
-        except Exception as e:
-            print(f"[-] Rate limit Redis error: {e}", file=sys.stderr)
-    else:
-        if not hasattr(app, "reg_rate_db"):
-            app.reg_rate_db = {}
-        app.reg_rate_db = {
-            k: v for k, v in app.reg_rate_db.items() if v["expiry"] > now
-        }
-        if key in app.reg_rate_db:
-            entry = app.reg_rate_db[key]
-            if entry["count"] >= REGISTER_RATE_LIMIT_MAX:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many registration requests. Max 5 per hour per IP.",
-                )
-            entry["count"] += 1
-        else:
-            app.reg_rate_db[key] = {
-                "count": 1,
-                "expiry": now + REGISTER_RATE_LIMIT_WINDOW,
-            }
-
-
-def check_challenge_rate_limit(request: Request):
-    """Rate limit challenge requests: max 10 per IP per minute."""
-    client_ip = get_client_ip(request)
-    if client_ip == "unknown":
-        return
-
-    if os.environ.get("VERCEL") == "1" and not is_redis_configured():
-        raise HTTPException(
-            status_code=500,
-            detail="Registry persistent storage / rate limiter is not configured.",
-        )
-
-    now = int(time.time())
-    key = f"chal_limit:{client_ip}"
-
-    if is_redis_configured():
-        try:
-            client = get_redis_client()
-            current = client.get(key)
-            if current is not None:
-                count = int(current)
-                if count >= CHALLENGE_RATE_LIMIT_MAX:
-                    raise HTTPException(
-                        status_code=429,
-                        detail="Too many challenge requests. Max 10 per minute per IP.",
-                    )
-                client.incr(key)
-            else:
-                client.set(key, "1", ex=CHALLENGE_RATE_LIMIT_WINDOW)
-        except HTTPException:
-            raise
-        except Exception as e:
-            print(f"[-] Rate limit Redis error: {e}", file=sys.stderr)
-    else:
-        if not hasattr(app, "chal_rate_db"):
-            app.chal_rate_db = {}
-        app.chal_rate_db = {
-            k: v for k, v in app.chal_rate_db.items() if v["expiry"] > now
-        }
-        if key in app.chal_rate_db:
-            entry = app.chal_rate_db[key]
-            if entry["count"] >= CHALLENGE_RATE_LIMIT_MAX:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many challenge requests. Max 10 per minute per IP.",
-                )
-            entry["count"] += 1
-        else:
-            app.chal_rate_db[key] = {
-                "count": 1,
-                "expiry": now + CHALLENGE_RATE_LIMIT_WINDOW,
-            }
-
-
-def check_rate_limit(request: Request):
-    """Generic rate limit (kept for existing endpoints that use it)."""
-    check_register_rate_limit(request)
-
-
-@router.post("/register")
-def register(req: RegisterRequest, request: Request):
-    """Open registration endpoint. Any developer can register an agent.
-    DNS + agent.json verification is performed. Level is set to 'unverified'.
-    Rate limited: max 5 registrations per IP per hour.
-    """
-    check_register_rate_limit(request)
-    success, reason, doc = verify_agent_registration(
-        agent_id=req.agent_id, domain=req.domain, agent_json_url=req.agent_json_url
-    )
-    if not success:
-        raise HTTPException(status_code=400, detail=f"Verification failed: {reason}")
-    version = doc.get("version", "1.0")
-    if version == "2.0":
-        identity = doc.get("identity", {})
-        doc_agent_id = identity.get("agent_id")
-        keys = identity.get("keys", [])
-    else:
-        doc_agent_id = doc.get("agent_id")
-        keys = doc.get("keys", [])
-        if not keys and "public_key" in doc:
-            keys = [
-                {
-                    "id": "legacy",
-                    "type": "ed25519",
-                    "public_key": doc.get("public_key"),
-                    "status": "active",
-                }
-            ]
-
-    # Extract public key from active keys array
-    public_key = None
-    if isinstance(keys, list):
-        for k in keys:
-            if isinstance(k, dict) and k.get("status") == "active":
-                public_key = k.get("public_key")
-                break
-
-    if not public_key:
-        raise HTTPException(
-            status_code=400,
-            detail="Verification failed: No active public_key found in agent.json",
-        )
-
-    agent_data = {
-        "agent_id": doc_agent_id,
-        "public_key": public_key,
-        "domain": req.domain,
+@app.get("/")
+def root_info():
+    return {
+        "service": "Creduent Enterprise Node Registry",
+        "version": "2.7.0",
+        "role": "node",
+        "registry_id": get_registry_id(),
+        "metadata": "/.well-known/creduent-registry.json",
+        "health": "/health",
     }
-    try:
-        # Open registration always assigns level="unverified".
-        # Use POST /admin/attest to upgrade to verified or trusted.
-        attestation = sign_attestation(agent_data, level="unverified")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Signing failed: {str(e)}")
-    try:
-        save_attestation(doc_agent_id, attestation)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database write failed: {str(e)}")
-    return {**attestation, "status": "registered"}
 
 
-@router.get("/attest/{agent_id:path}")
-def get_attest(agent_id: str, request: Request, response: Response):
-    check_rate_limit(request)
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-    attestation = get_attestation(agent_id)
-    if not attestation:
-        raise HTTPException(status_code=404, detail="Attestation not found for agent.")
+@app.get("/.well-known/creduent-registry.json")
+def get_well_known_node_metadata():
+    """Publishes CREDUENT-005 Node federation metadata (strictly role: node)."""
+    pubkey = get_registry_public_key()
+    if not pubkey:
+        raise HTTPException(status_code=500, detail="Registry public key not configured.")
+    pub_bytes = pubkey.public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+    )
+    pub_b64 = base64.b64encode(pub_bytes).decode("utf-8")
 
-    expired = False
-    expires_at_str = attestation.get("expires_at")
-    if expires_at_str:
+    meta: dict = {
+        "version": "1.0",
+        "registry_id": get_registry_id(),
+        "name": os.environ.get("CREDUENT_REGISTRY_NAME", "Creduent Enterprise Node"),
+        "role": "node",
+        "public_key": f"ed25519:{pub_b64}",
+        "endpoint": os.environ.get(
+            "CREDUENT_REGISTRY_ENDPOINT", "https://registry.enterprise.local"
+        ).rstrip("/"),
+        "root_endpoint": os.environ.get(
+            "CREDUENT_ROOT_ENDPOINT", "https://creduent.idevsec.com"
+        ).rstrip("/"),
+    }
+    ns_env = os.environ.get("CREDUENT_REGISTRY_NAMESPACES", "").strip()
+    if ns_env:
+        meta["namespaces"] = [n.strip() for n in ns_env.split(",") if n.strip()]
+
+    raw_att = os.environ.get("CREDUENT_ROOT_ATTESTATION", "").strip()
+    if raw_att:
         try:
-            expires_at = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00"))
-            if datetime.now(timezone.utc) > expires_at:
-                expired = True
-        except Exception as e:
-            print(f"[-] Error parsing expires_at: {e}", file=sys.stderr)
-            expired = True  # Safe default fallback
-
-    level = attestation.get("level", "verified").lower()
-    if level == "revoked":
-        attestation["expired"] = False
-        attestation["status"] = "revoked"
-    elif expired:
-        attestation["expired"] = True
-        attestation["status"] = "expired"
-    else:
-        attestation["expired"] = False
-        attestation["status"] = "active"
-
-    # Allow edge CDNs (Vercel/Cloudflare) to cache successful attestation lookups for 5 minutes (s-maxage=300)
-    # stale-while-revalidate=600 lets the CDN serve stale data while fetching a fresh background update.
-    # Browser caching is kept shorter (max-age=60) to ensure local SDKs don't hold outdated states for too long.
-    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
-
-    return attestation
-
-
-@router.get("/agents")
-def get_agents():
-    return list_agents()
-
-
-@router.delete("/revoke/{agent_id:path}")
-def revoke(agent_id: str, request: Request):
-    check_rate_limit(request)
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-    admin_key_env = os.environ.get("CREDUENT_ADMIN_KEY")
-    if not admin_key_env:
-        raise HTTPException(
-            status_code=500,
-            detail="Admin revocation is not configured on server (CREDUENT_ADMIN_KEY env var missing).",
-        )
-    admin_key_env = admin_key_env.strip()
-    creduent_admin_key = request.headers.get(
-        "CREDUENT_ADMIN_KEY"
-    ) or request.headers.get("CREDUENT-ADMIN-KEY")
-    if not creduent_admin_key:
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Missing CREDUENT_ADMIN_KEY header."
-        )
-    creduent_admin_key = creduent_admin_key.strip()
-    if not secrets.compare_digest(
-        creduent_admin_key.encode("utf-8"), admin_key_env.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Invalid CREDUENT_ADMIN_KEY header."
-        )
-    revoke_agent(agent_id)
-    return {"status": "revoked", "agent_id": agent_id}
+            meta["root_attestation"] = json.loads(raw_att)
+        except Exception:
+            pass
+    return meta
 
 
 @router.get("/health")
 def health():
-    redis_ok = is_redis_configured()
-    diagnose_redis()
-    return {"status": "healthy", "redis_configured": redis_ok}
-
-
-# Webhook helpers moved to registry/store.py (Redis-backed)
-
-
-@router.post("/renew")
-def renew(req: RenewRequest, request: Request):
-    check_rate_limit(request)
-    import base64
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-    from registry.signer import get_registry_private_key
-    from creduent.crypto import canonicalize
-
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    attestation = get_attestation(agent_id)
-    if not attestation:
-        raise HTTPException(status_code=404, detail="Agent attestation not found")
-
-    pk_str = attestation.get("public_key", "")
-    if not pk_str.startswith("ed25519:"):
-        raise HTTPException(
-            status_code=400, detail="Unsupported public key format in attestation"
-        )
-
-    try:
-        pk_b64 = pk_str.split(":", 1)[1]
-        public_key_bytes = base64.b64decode(pk_b64)
-        public_key = ed25519.Ed25519PublicKey.from_public_bytes(public_key_bytes)
-
-        signature_bytes = base64.b64decode(req.signature)
-
-        # 1. Try JCS canonicalized dictionary
-        payload_dict = {"agent_id": req.agent_id, "new_expires_at": req.new_expires_at}
-        canonical_bytes = canonicalize(payload_dict).encode("utf-8")
-
-        verified = False
-        try:
-            public_key.verify(signature_bytes, canonical_bytes)
-            verified = True
-        except Exception:
-            pass
-
-        if not verified:
-            # 2. Try delimited payload "agent_id|new_expires_at"
-            delim_payload = f"{req.agent_id}|{req.new_expires_at}".encode("utf-8")
-            try:
-                public_key.verify(signature_bytes, delim_payload)
-                verified = True
-            except Exception:
-                pass
-
-        if not verified:
-            raise HTTPException(
-                status_code=400, detail="Invalid client signature for renewal"
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=400, detail=f"Signature verification error: {str(e)}"
-        )
-
-    private_key = get_registry_private_key()
-    if not private_key:
-        raise HTTPException(
-            status_code=500, detail="Registry private key not configured"
-        )
-
-    issued_at = (
-        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    )
-
-    renewed_attestation = {
-        "agent_id": attestation["agent_id"],
-        "issuer": "agent://creduent/registry",
-        "level": attestation.get("level", "verified"),
-        "issued_at": issued_at,
-        "expires_at": req.new_expires_at,
-        "public_key": attestation["public_key"],
-        "domain": attestation["domain"],
-    }
-
-    try:
-        canonical_str = canonicalize(renewed_attestation)
-        canonical_bytes = canonical_str.encode("utf-8")
-        signature_bytes = private_key.sign(canonical_bytes)
-        signature_b64 = base64.b64encode(signature_bytes).decode("utf-8")
-        renewed_attestation["signature"] = signature_b64
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to sign renewed attestation: {str(e)}"
-        )
-
-    try:
-        save_attestation(attestation["agent_id"], renewed_attestation)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database write failed: {str(e)}")
-
-    return renewed_attestation
-
-
-@router.post("/webhook/register")
-def register_webhook(req: WebhookRegisterRequest):
-    import base64
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-    from creduent.crypto import canonicalize
-
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    attestation = get_attestation(agent_id)
-    if not attestation:
-        raise HTTPException(status_code=404, detail="Agent not found in registry")
-
-    pk_str = attestation.get("public_key", "")
-    if not pk_str.startswith("ed25519:"):
-        raise HTTPException(
-            status_code=400, detail="Unsupported public key format in attestation"
-        )
-
-    try:
-        pk_b64 = pk_str.split(":", 1)[1]
-        public_key_bytes = base64.b64decode(pk_b64)
-        public_key = ed25519.Ed25519PublicKey.from_public_bytes(public_key_bytes)
-
-        signature_bytes = base64.b64decode(req.signature)
-
-        verified = False
-
-        # 1. Try JCS canonicalized dictionary
-        payload_dict = {"agent_id": req.agent_id, "webhook_url": req.webhook_url}
-        try:
-            canonical_bytes = canonicalize(payload_dict).encode("utf-8")
-            public_key.verify(signature_bytes, canonical_bytes)
-            verified = True
-        except Exception:
-            pass
-
-        if not verified:
-            # 2. Try delimited payload "agent_id|webhook_url"
-            delim_payload = f"{req.agent_id}|{req.webhook_url}".encode("utf-8")
-            try:
-                public_key.verify(signature_bytes, delim_payload)
-                verified = True
-            except Exception:
-                pass
-
-        if not verified:
-            raise HTTPException(
-                status_code=403,
-                detail="Invalid client signature for webhook registration",
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=403, detail=f"Signature verification error: {str(e)}"
-        )
-
-    try:
-        secret = save_webhook(agent_id, req.webhook_url)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Webhook storage failed: {str(e)}")
-
     return {
-        "status": "registered",
-        "agent_id": agent_id,
-        "webhook_url": req.webhook_url,
-        "webhook_secret": secret,
+        "status": "healthy",
+        "role": "node",
+        "registry_id": get_registry_id(),
+        "redis_configured": is_redis_configured(),
     }
-
-
-@router.get("/webhook/{agent_id:path}")
-def get_webhook_url(agent_id: str, request: Request):
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    # Enforce administrative authorization to prevent webhook URL/token leaks
-    admin_key_env = os.environ.get("CREDUENT_ADMIN_KEY")
-    if not admin_key_env:
-        raise HTTPException(
-            status_code=500,
-            detail="Admin key not configured on server (CREDUENT_ADMIN_KEY env var missing).",
-        )
-    admin_key_env = admin_key_env.strip()
-    creduent_admin_key = request.headers.get(
-        "CREDUENT_ADMIN_KEY"
-    ) or request.headers.get("CREDUENT-ADMIN-KEY")
-    if not creduent_admin_key:
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Missing CREDUENT_ADMIN_KEY header."
-        )
-    creduent_admin_key = creduent_admin_key.strip()
-    if not secrets.compare_digest(
-        creduent_admin_key.encode("utf-8"), admin_key_env.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Invalid CREDUENT_ADMIN_KEY header."
-        )
-
-    webhook_url = get_webhook(agent_id)
-    if not webhook_url:
-        raise HTTPException(status_code=404, detail="Webhook not found for agent")
-
-    return {"agent_id": agent_id, "webhook_url": webhook_url}
-
-
-@router.post("/admin/attest")
-def admin_upgrade_level(req: AdminUpgradeRequest, request: Request):
-    """Admin-only: upgrade an existing agent's attestation level.
-    Levels: unverified → verified → trusted.
-    Requires CREDUENT_ADMIN_KEY header.
-    """
-    # Validate admin key
-    admin_key_env = os.environ.get("CREDUENT_ADMIN_KEY")
-    if not admin_key_env:
-        raise HTTPException(
-            status_code=500,
-            detail="Admin key not configured on server (CREDUENT_ADMIN_KEY env var missing).",
-        )
-    admin_key_env = admin_key_env.strip()
-    creduent_admin_key = request.headers.get(
-        "CREDUENT_ADMIN_KEY"
-    ) or request.headers.get("CREDUENT-ADMIN-KEY")
-    if not creduent_admin_key:
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Missing CREDUENT_ADMIN_KEY header."
-        )
-    creduent_admin_key = creduent_admin_key.strip()
-    if not secrets.compare_digest(
-        creduent_admin_key.encode("utf-8"), admin_key_env.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Invalid CREDUENT_ADMIN_KEY header."
-        )
-
-    # Validate requested level
-    VALID_LEVELS = {"unverified", "verified", "trusted"}
-    level = req.level.lower().strip()
-    if level not in VALID_LEVELS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid level '{req.level}'. Must be one of: {sorted(VALID_LEVELS)}",
-        )
-
-    # Normalize agent_id
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    # Fetch existing attestation to preserve public_key and domain
-    existing = get_attestation(agent_id)
-    if not existing:
-        raise HTTPException(
-            status_code=404, detail=f"Agent '{agent_id}' not found in registry."
-        )
-
-    agent_data = {
-        "agent_id": agent_id,
-        "public_key": existing["public_key"],
-        "domain": existing["domain"],
-    }
-    try:
-        attestation = sign_attestation(agent_data, level=level)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Signing failed: {str(e)}")
-    try:
-        save_attestation(agent_id, attestation)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database write failed: {str(e)}")
-
-    return {**attestation, "status": "upgraded"}
-
-
-@router.post("/attest")
-def attest(req: AttestRequest, request: Request):
-    """Admin-only: directly create an attestation for an agent (bypasses DNS verification).
-    Level is set to 'unverified'. Use POST /admin/attest to upgrade level after creation.
-    """
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    admin_key_env = os.environ.get("CREDUENT_ADMIN_KEY")
-    if not admin_key_env:
-        raise HTTPException(
-            status_code=500,
-            detail="Admin attestation is not configured on server (CREDUENT_ADMIN_KEY env var missing).",
-        )
-    admin_key_env = admin_key_env.strip()
-    creduent_admin_key = request.headers.get(
-        "CREDUENT_ADMIN_KEY"
-    ) or request.headers.get("CREDUENT-ADMIN-KEY")
-    if not creduent_admin_key:
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Missing CREDUENT_ADMIN_KEY header."
-        )
-    creduent_admin_key = creduent_admin_key.strip()
-    if not secrets.compare_digest(
-        creduent_admin_key.encode("utf-8"), admin_key_env.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=403, detail="Forbidden: Invalid CREDUENT_ADMIN_KEY header."
-        )
-
-    agent_data = {
-        "agent_id": agent_id,
-        "public_key": req.public_key,
-        "domain": req.domain,
-    }
-    try:
-        attestation = sign_attestation(agent_data, level="unverified")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Signing failed: {str(e)}")
-    try:
-        save_attestation(agent_id, attestation)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database write failed: {str(e)}")
-    return attestation
-
-
-@router.get("/stats")
-def get_stats():
-    agents = list_agents()
-
-    total = len(agents)
-    verified = 0
-    unverified = 0
-    revoked = 0
-    expiring_soon = 0
-
-    now = datetime.now(timezone.utc)
-
-    for agent in agents:
-        level = agent.get("level", "verified").lower()
-        if level == "verified" or level == "trusted":
-            verified += 1
-        elif level == "revoked":
-            revoked += 1
-        else:
-            unverified += 1
-
-        expires_at_str = agent.get("expires_at")
-        if expires_at_str and level != "revoked":
-            try:
-                expires_at_normalized = expires_at_str.replace("Z", "+00:00")
-                expires_at_dt = datetime.fromisoformat(expires_at_normalized)
-                diff = expires_at_dt - now
-                if 0 <= diff.days <= 30:
-                    expiring_soon += 1
-            except Exception:
-                pass
-
-    return {
-        "total": total,
-        "verified": verified,
-        "unverified": unverified,
-        "revoked": revoked,
-        "expiring_soon": expiring_soon,
-    }
-
-
-@router.get("/challenge/{agent_id:path}")
-def get_challenge_endpoint(agent_id: str, request: Request):
-    check_challenge_rate_limit(request)
-
-    # Normalize agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    # Check if the agent is registered
-    attestation = get_attestation(agent_id)
-    if not attestation:
-        raise HTTPException(status_code=404, detail="Agent not registered")
-
-    challenge_hex = secrets.token_hex(32)
-    nonce_hex = secrets.token_hex(16)
-
-    expires_dt = datetime.now(timezone.utc) + timedelta(minutes=5)
-    expires_at = expires_dt.isoformat(timespec="seconds").replace("+00:00", "Z")
-
-    challenge_obj = {
-        "agent_id": agent_id,
-        "challenge": challenge_hex,
-        "nonce": nonce_hex,
-        "expires_at": expires_at,
-        "issuer": "agent://creduent/registry",
-    }
-
-    try:
-        save_challenge(agent_id, nonce_hex, challenge_obj)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to store challenge: {e}")
-
-    return challenge_obj
-
-
-@router.post("/verify-challenge")
-def verify_challenge(req: VerifyChallengeRequest, request: Request):
-    import base64
-    import hashlib
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-    from cryptography.exceptions import InvalidSignature
-    from registry.signer import get_registry_private_key
-    from creduent.crypto import canonicalize
-    import json
-
-    # Normalize agent_id
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    # 1. Fetch challenge from Redis/Cache
-    challenge_obj = get_challenge(agent_id, req.nonce)
-
-    # 2. If not found or expired -> return 401 Unauthorized
-    if not challenge_obj:
-        raise HTTPException(status_code=401, detail="Challenge not found or expired")
-
-    # Check manual expiration (safety fallback)
-    expires_at_str = challenge_obj.get("expires_at")
-    if expires_at_str:
-        try:
-            expires_at = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00"))
-            if datetime.now(timezone.utc) > expires_at:
-                delete_challenge(agent_id, req.nonce)
-                raise HTTPException(status_code=401, detail="Challenge expired")
-        except Exception:
-            pass
-
-    # 3. Fetch agent attestation from registry
-    attestation = get_attestation(agent_id)
-    if not attestation:
-        raise HTTPException(status_code=404, detail="Agent not registered")
-
-    # 4. Verify Ed25519 signature using agent's public_key
-    pk_str = attestation.get("public_key", "")
-    if not pk_str.startswith("ed25519:"):
-        raise HTTPException(
-            status_code=400, detail="Unsupported agent public key format"
-        )
-
-    try:
-        pk_b64 = pk_str.split(":", 1)[1]
-        public_key_bytes = base64.b64decode(pk_b64)
-        public_key = ed25519.Ed25519PublicKey.from_public_bytes(public_key_bytes)
-
-        signature_bytes = base64.b64decode(req.signature)
-
-        # Message to verify: SHA256(challenge + nonce) as bytes
-        challenge_val = challenge_obj.get("challenge", "")
-        message_str = challenge_val + req.nonce
-        hashed_bytes = hashlib.sha256(message_str.encode("utf-8")).digest()
-
-        public_key.verify(signature_bytes, hashed_bytes)
-    except InvalidSignature:
-        raise HTTPException(status_code=401, detail="Invalid signature")
-    except Exception as e:
-        raise HTTPException(
-            status_code=401, detail=f"Signature verification failed: {str(e)}"
-        )
-
-    # 5. Delete challenge from Redis (one-time use)
-    delete_challenge(agent_id, req.nonce)
-
-    # 6. Generate proof token signed by registry private key
-    valid_until_dt = datetime.now(timezone.utc) + timedelta(hours=1)
-    valid_until = valid_until_dt.isoformat(timespec="seconds").replace("+00:00", "Z")
-
-    level = attestation.get("level", "unverified")
-
-    proof_payload = {
-        "agent_id": agent_id,
-        "verified": True,
-        "level": level,
-        "valid_until": valid_until,
-    }
-
-    registry_private_key = get_registry_private_key()
-    if not registry_private_key:
-        raise HTTPException(
-            status_code=500, detail="Registry private key not configured"
-        )
-
-    try:
-        canonical_str = canonicalize(proof_payload)
-        canonical_bytes = canonical_str.encode("utf-8")
-        sig_bytes = registry_private_key.sign(canonical_bytes)
-        sig_b64 = base64.b64encode(sig_bytes).decode("utf-8")
-
-        proof_obj = {**proof_payload, "signature": sig_b64}
-
-        proof_token_str = base64.b64encode(
-            json.dumps(proof_obj).encode("utf-8")
-        ).decode("utf-8")
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to generate proof token: {str(e)}"
-        )
-
-    return {
-        "agent_id": agent_id,
-        "verified": True,
-        "level": level,
-        "proof_token": proof_token_str,
-        "valid_until": valid_until,
-        "issuer": "agent://creduent/registry",
-    }
-
-
-@router.post("/recovery/override")
-def recovery_override(req: RecoveryOverrideRequest, request: Request):
-    """
-    DNS-based emergency override:
-    Verifies that the TXT record at _creduent_recovery.{domain} matches the new public key.
-    If verified, updates the agent's public key in the registry and invalidates old ones.
-    """
-    check_rate_limit(request)
-
-    agent_id = req.agent_id
-    if agent_id.startswith("agent:/") and not agent_id.startswith("agent://"):
-        agent_id = "agent://" + agent_id[7:]
-
-    # 1. Fetch existing attestation to confirm agent exists
-    existing = get_attestation(agent_id)
-    if not existing:
-        raise HTTPException(
-            status_code=404, detail="Agent attestation not found in registry"
-        )
-
-    # Check that domain matches the registered domain
-    if existing.get("domain") != req.domain:
-        raise HTTPException(
-            status_code=400,
-            detail="Domain mismatch: target agent is registered under a different domain",
-        )
-
-    # 2. Check DNS TXT record at _creduent_recovery.{domain}
-    import dns.resolver
-
-    recovery_record_name = f"_creduent_recovery.{req.domain}"
-    verified = False
-    try:
-        answers = dns.resolver.resolve(recovery_record_name, "TXT")
-        for rdata in answers:
-            txt_content = "".join([s.decode("utf-8") for s in rdata.strings])
-            if req.new_public_key in txt_content:
-                verified = True
-                break
-    except Exception as e:
-        raise HTTPException(
-            status_code=400,
-            detail=f"DNS TXT lookup failed at {recovery_record_name}: {str(e)}",
-        )
-
-    if not verified:
-        raise HTTPException(
-            status_code=400,
-            detail=f"DNS TXT recovery verification failed. The TXT record at {recovery_record_name} must contain the new public key '{req.new_public_key}'.",
-        )
-
-    # 3. Update the public key and sign the new attestation
-    # Set level back to unverified since keys were compromised/changed
-    agent_data = {
-        "agent_id": agent_id,
-        "public_key": req.new_public_key,
-        "domain": req.domain,
-    }
-
-    # Preserve other optional metadata keys
-    for key in ["capabilities", "owner", "endpoint"]:
-        if key in existing:
-            agent_data[key] = existing[key]
-
-    from registry.signer import get_registry_private_key
-
-    private_key = get_registry_private_key()
-    if not private_key:
-        raise HTTPException(
-            status_code=500, detail="Registry private key not configured"
-        )
-
-    try:
-        attestation = sign_attestation(agent_data, level="unverified")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Signing failed: {str(e)}")
-
-    try:
-        save_attestation(agent_id, attestation)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database write failed: {str(e)}")
-
-    return {**attestation, "status": "recovered"}
 
 
 @router.get("/public-key")
 def get_public_key():
-    import base64
-    from cryptography.hazmat.primitives import serialization
-    from registry.signer import get_registry_public_key
-
     pubkey = get_registry_public_key()
     if not pubkey:
-        raise HTTPException(
-            status_code=500, detail="Registry public key not configured"
-        )
+        raise HTTPException(status_code=500, detail="Registry public key not configured.")
     pub_bytes = pubkey.public_bytes(
         encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
     )
@@ -970,73 +294,340 @@ def get_public_key():
     return {"public_key": f"ed25519:{pub_b64}"}
 
 
-app.include_router(router)
-app.include_router(router, prefix="/registry")
+@router.post("/register")
+def register(req: RegisterRequest, request: Request):
+    check_rate_limit(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    _validate_https_url(req.agent_json_url)
+    ok, reason, doc = verify_agent_registration(agent_id, req.domain, req.agent_json_url)
+    if not ok:
+        raise HTTPException(status_code=400, detail=reason)
 
+    pub = doc.get("public_key") or (
+        doc.get("identity", {}).get("keys", [{}])[0].get("public_key")
+    )
+    caps = doc.get("capabilities") or doc.get("policy", {}).get("capabilities")
+    owner = doc.get("owner") or doc.get("identity", {}).get("owner")
+    endpoint = doc.get("endpoint") or doc.get("identity", {}).get("endpoint")
 
-@app.get("/resolver", response_class=HTMLResponse)
-@app.get("/resolver/", response_class=HTMLResponse)
-def serve_resolver_ui():
-    return HTMLResponse(content=RESOLVER_HTML, status_code=200)
-
-
-@app.get("/agent:/{agent_id:path}")
-@app.get("/agent://{agent_id:path}")
-def resolve_agent_directly(agent_id: str, request: Request):
-    return get_attest("agent://" + agent_id, request)
-
-
-@app.get("/registry")
-@app.get("/registry/")
-def serve_registry_landing():
-    return {
-        "protocol": "Creduent",
-        "version": "1.0",
-        "status": "operational",
-        "endpoints": {
-            "register": "https://creduent.idevsec.com/registry/register",
-            "attest": "https://creduent.idevsec.com/registry/attest/{agent_id}",
-            "revoke": "https://creduent.idevsec.com/registry/revoke",
-            "recovery_override": "https://creduent.idevsec.com/registry/recovery/override",
+    att = sign_attestation(
+        {
+            "agent_id": agent_id,
+            "domain": req.domain,
+            "public_key": pub,
+            "capabilities": caps,
+            "owner": owner,
+            "endpoint": endpoint,
         },
+        level="verified",
+    )
+    save_attestation(agent_id, att)
+    record_audit_event("agent.register", target=agent_id, actor=agent_id)
+    return {"status": "registered", "attestation": att}
+
+
+@router.post("/attest")
+def direct_attest(req: DirectAttestRequest, request: Request):
+    verify_admin_authorization(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    if not req.public_key.startswith("ed25519:"):
+        raise HTTPException(status_code=400, detail="public_key must start with ed25519:")
+    if req.endpoint:
+        _validate_https_url(req.endpoint)
+
+    att = sign_attestation(
+        {
+            "agent_id": agent_id,
+            "domain": req.domain,
+            "public_key": req.public_key,
+            "capabilities": req.capabilities,
+            "owner": req.owner,
+            "endpoint": req.endpoint,
+        },
+        level="trusted",
+    )
+    save_attestation(agent_id, att)
+    record_audit_event("agent.attest", target=agent_id, actor="admin")
+    return {"status": "attested", "attestation": att}
+
+
+@router.post("/verify")
+def verify_document_endpoint(req: VerifyRequest, request: Request):
+    check_rate_limit(request)
+    res = verify(req.document)
+    if req.expected_agent_id:
+        doc_id = req.document.get("agent_id") or req.document.get("identity", {}).get("agent_id")
+        if doc_id != normalize_agent_uri(req.expected_agent_id):
+            return {"valid": False, "agent_id": doc_id, "reason": "agent_id mismatch"}
+    reason = getattr(res, "reason", None) or getattr(res, "error", None) or (
+        "ok" if res.valid else "verification failed"
+    )
+    return {"valid": res.valid, "agent_id": res.agent_id, "reason": reason}
+
+
+@router.post("/attest/third-party")
+def post_third_party_attestation(req: ThirdPartyAttestationRequest, request: Request):
+    check_rate_limit(request)
+    if req.evidence_url:
+        _validate_https_url(req.evidence_url)
+    endorsement = req.model_dump(exclude_none=True)
+    endorsement["agent_id"] = normalize_agent_uri(req.agent_id)
+    endorsement["attester_id"] = normalize_agent_uri(req.attester_id)
+    if not verify_third_party_attestation(endorsement):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or expired third-party attestation signature.",
+        )
+    save_endorsement(endorsement["agent_id"], endorsement)
+    record_audit_event(
+        "endorsement.create",
+        target=endorsement["agent_id"],
+        actor=endorsement["attester_id"],
+        details={"claim_type": endorsement["claim_type"]},
+    )
+    return {"status": "endorsed", "endorsement": endorsement}
+
+
+@router.get("/attest/{agent_id:path}/endorsements")
+def get_agent_endorsements(agent_id: str, request: Request):
+    check_rate_limit(request)
+    normalized = normalize_agent_uri(agent_id)
+    items = [e for e in get_endorsements(normalized) if verify_third_party_attestation(e)]
+    return {"agent_id": normalized, "endorsements": items}
+
+
+@router.get("/attest/{agent_id:path}/vc")
+def export_agent_vc(agent_id: str, request: Request):
+    """Exports an agent's attestation as a W3C Verifiable Credential v2.0 (CREDUENT-011)."""
+    check_rate_limit(request)
+    normalized = normalize_agent_uri(agent_id)
+    if is_revoked(normalized):
+        raise HTTPException(status_code=410, detail="Agent attestation revoked.")
+    att = get_attestation(normalized)
+    if not att:
+        raise HTTPException(status_code=404, detail=f"Agent '{normalized}' not found.")
+
+    from creduent.did import agent_to_did
+
+    issuer_uri = att.get("issuer") or get_registry_id()
+    issuer_did = agent_to_did(issuer_uri) if "://" in issuer_uri else issuer_uri
+    subject_did = agent_to_did(normalized) if "://" in normalized else normalized
+
+    subject = {"id": subject_did, "agent_id": normalized}
+    for k in ("domain", "level", "public_key", "capabilities", "owner", "endpoint"):
+        if att.get(k) is not None:
+            subject[k] = att[k]
+
+    vc: dict = {
+        "@context": ["https://www.w3.org/ns/credentials/v2"],
+        "type": ["VerifiableCredential", "CreduentAgentCredential"],
+        "issuer": issuer_did,
+        "validFrom": att.get("issued_at"),
+        "validUntil": att.get("expires_at"),
+        "credentialSubject": subject,
+    }
+    sl = att.get("status_list")
+    if isinstance(sl, dict) and sl.get("id") is not None and sl.get("index") is not None:
+        base_ep = os.environ.get(
+            "CREDUENT_REGISTRY_ENDPOINT", "https://registry.enterprise.local"
+        ).rstrip("/")
+        sl_url = sl.get("url") or f"{base_ep}/statuslist/{sl['id']}"
+        vc["credentialStatus"] = {
+            "id": f"{sl_url}#{sl['index']}",
+            "type": "BitstringStatusListEntry",
+            "statusPurpose": "revocation",
+            "statusListIndex": str(sl["index"]),
+            "statusListCredential": sl_url,
+        }
+
+    priv = get_registry_private_key()
+    if priv:
+        sig = priv.sign(canonicalize(vc).encode("utf-8"))
+        pv = "u" + base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+        vc["proof"] = {
+            "type": "DataIntegrityProof",
+            "cryptosuite": "eddsa-jcs-2022",
+            "verificationMethod": f"{issuer_did}#key-1",
+            "proofPurpose": "assertionMethod",
+            "created": datetime.now(timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
+            "proofValue": pv,
+        }
+    return vc
+
+
+@router.get("/attest/{agent_id:path}")
+def get_attest(agent_id: str, request: Request, response: Response):
+    check_rate_limit(request)
+    normalized = normalize_agent_uri(agent_id)
+    if is_revoked(normalized):
+        raise HTTPException(status_code=410, detail="Agent attestation revoked.")
+    att = get_attestation(normalized)
+    if not att:
+        raise HTTPException(status_code=404, detail=f"Agent '{normalized}' not found.")
+    response.headers["Cache-Control"] = "public, max-age=60"
+    return att
+
+
+@router.get("/agents")
+def get_agents(request: Request):
+    check_rate_limit(request)
+    return list_agents()
+
+
+@router.post("/renew")
+def renew_attestation(req: RenewRequest, request: Request):
+    check_rate_limit(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    att = get_attestation(agent_id)
+    if not att or is_revoked(agent_id):
+        raise HTTPException(status_code=404, detail="Active attestation not found.")
+
+    pub_str = att.get("public_key", "")
+    if not pub_str.startswith("ed25519:"):
+        raise HTTPException(status_code=400, detail="Stored attestation has invalid key.")
+    try:
+        pub_key = ed25519.Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(pub_str.split(":", 1)[1])
+        )
+        msg = canonicalize(
+            {"agent_id": agent_id, "new_expires_at": req.new_expires_at}
+        ).encode("utf-8")
+        pub_key.verify(base64.b64decode(req.signature), msg)
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid renewal signature.")
+
+    new_exp = datetime.fromisoformat(req.new_expires_at.replace("Z", "+00:00"))
+    max_exp = datetime.now(timezone.utc) + timedelta(days=30)
+    if new_exp > max_exp:
+        raise HTTPException(status_code=400, detail="Renewal exceeds 30-day maximum.")
+
+    updated = sign_attestation(att, level=att.get("level", "verified"))
+    updated["expires_at"] = new_exp.isoformat(timespec="seconds").replace("+00:00", "Z")
+    save_attestation(agent_id, updated)
+    record_audit_event("agent.renew", target=agent_id, actor=agent_id)
+    return {"status": "renewed", "attestation": updated}
+
+
+@router.delete("/revoke/{agent_id:path}")
+def revoke(agent_id: str, request: Request):
+    normalized = normalize_agent_uri(agent_id)
+    verify_admin_authorization(request, payload_for_sig=f"DELETE:/revoke/{normalized}")
+    revoke_agent(normalized)
+    record_audit_event("agent.revoke", target=normalized, actor="admin")
+    return {"status": "revoked", "agent_id": normalized}
+
+
+@router.post("/recovery/override")
+def recovery_override(req: RecoveryOverrideRequest, request: Request):
+    check_rate_limit(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    if not req.new_public_key.startswith("ed25519:"):
+        raise HTTPException(status_code=400, detail="new_public_key must start with ed25519:")
+    dns_ok, dns_err = verify_dns_txt(req.domain, agent_id)
+    if not dns_ok:
+        raise HTTPException(status_code=403, detail=dns_err)
+
+    existing = get_attestation(agent_id) or {
+        "agent_id": agent_id,
+        "domain": req.domain,
+    }
+    existing["public_key"] = req.new_public_key
+    att = sign_attestation(existing, level=existing.get("level", "verified"))
+    save_attestation(agent_id, att)
+    record_audit_event("agent.recovery", target=agent_id, actor=req.domain)
+    return {"status": "recovered", "attestation": att}
+
+
+@router.post("/webhook/register")
+def register_webhook(req: WebhookRegisterRequest, request: Request):
+    check_rate_limit(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    clean_url = _validate_https_url(req.webhook_url)
+    att = get_attestation(agent_id)
+    if not att:
+        raise HTTPException(status_code=404, detail="Agent not found.")
+    pub_str = att.get("public_key", "")
+    try:
+        pub_key = ed25519.Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(pub_str.split(":", 1)[1])
+        )
+        msg = canonicalize({"agent_id": agent_id, "webhook_url": clean_url}).encode("utf-8")
+        pub_key.verify(base64.b64decode(req.signature), msg)
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid webhook signature.")
+    secret = save_webhook(agent_id, clean_url)
+    return {"status": "registered", "webhook_url": clean_url, "secret": secret}
+
+
+@router.get("/webhook/{agent_id:path}")
+def query_webhook(agent_id: str, request: Request):
+    check_rate_limit(request)
+    normalized = normalize_agent_uri(agent_id)
+    url = get_webhook(normalized)
+    if not url:
+        raise HTTPException(status_code=404, detail="Webhook not registered.")
+    return {"agent_id": normalized, "webhook_url": url}
+
+
+@router.get("/challenge/{agent_id:path}")
+def issue_challenge(agent_id: str, request: Request):
+    check_rate_limit(request)
+    normalized = normalize_agent_uri(agent_id)
+    nonce = secrets.token_hex(16)
+    challenge = secrets.token_urlsafe(24)
+    exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+    obj = {"agent_id": normalized, "nonce": nonce, "challenge": challenge, "expires_at": exp}
+    save_challenge(normalized, nonce, obj)
+    return obj
+
+
+@router.post("/verify-challenge")
+def verify_challenge(req: VerifyChallengeRequest, request: Request):
+    check_rate_limit(request)
+    agent_id = normalize_agent_uri(req.agent_id)
+    att = get_attestation(agent_id)
+    ch = get_challenge(agent_id, req.nonce)
+    if not att or not ch:
+        raise HTTPException(status_code=404, detail="Agent or challenge not found.")
+    pub_str = att.get("public_key", "")
+    try:
+        pub_key = ed25519.Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(pub_str.split(":", 1)[1])
+        )
+        digest = hashlib.sha256((ch["challenge"] + req.nonce).encode("utf-8")).digest()
+        pub_key.verify(base64.b64decode(req.signature), digest)
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid challenge signature.")
+    delete_challenge(agent_id, req.nonce)
+    return {
+        "agent_id": agent_id,
+        "verified": True,
+        "level": att.get("level", "verified"),
+        "issuer": get_registry_id(),
     }
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-@app.get("/dashboard/", response_class=HTMLResponse)
-@app.get("/registry/dashboard", response_class=HTMLResponse)
-@app.get("/registry/dashboard/", response_class=HTMLResponse)
-def serve_dashboard_ui():
-    return HTMLResponse(content=DASHBOARD_HTML, status_code=200)
+@router.get("/audit-log/verify")
+def verify_soc2_audit_log(request: Request):
+    verify_admin_authorization(request)
+    return verify_audit_log_chain()
 
 
-@app.get("/playground", response_class=HTMLResponse)
-@app.get("/playground/", response_class=HTMLResponse)
-@app.get("/registry/playground", response_class=HTMLResponse)
-@app.get("/registry/playground/", response_class=HTMLResponse)
-def serve_playground_ui():
-    return HTMLResponse(content=PLAYGROUND_HTML, status_code=200)
+@router.get("/statuslist/{list_id}")
+def get_status_list(list_id: str, request: Request, response: Response):
+    """Serves a CREDUENT-010 signed compressed bitvector revocation list."""
+    check_rate_limit(request)
+    if not list_id.replace("-", "").replace("_", "").isalnum():
+        raise HTTPException(status_code=400, detail="Invalid status list id.")
+    indices = get_revoked_status_indices(list_id)
+    sl = sign_status_list(list_id, indices)
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=300"
+    return sl
 
 
-@app.get("/{uri_path:path}")
-def catch_all_uri_resolver(uri_path: str, request: Request):
-    import urllib.parse
-
-    decoded = urllib.parse.unquote(uri_path)
-    # Check if this looks like an agent URI or starts with agent:
-    if (
-        decoded.startswith("agent:/")
-        or decoded.startswith("agent://")
-        or decoded.startswith("agent:")
-    ):
-        # Normalize agent:/ to agent://
-        if decoded.startswith("agent:/") and not decoded.startswith("agent://"):
-            decoded = "agent://" + decoded[7:]
-        elif (
-            decoded.startswith("agent:")
-            and not decoded.startswith("agent://")
-            and not decoded.startswith("agent:/")
-        ):
-            decoded = "agent://" + decoded[6:]
-        return get_attest(decoded, request)
-    raise HTTPException(status_code=404, detail="Not Found")
+app.include_router(router)
+app.include_router(router, prefix="/registry")

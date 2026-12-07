@@ -1,6 +1,6 @@
 # Creduent: Open Standard for AI Agent Identity & Trust
 
-[![Protocol Version](https://img.shields.io/badge/protocol-v2.6.0-cyan)](https://idevsec.com/creduent)
+[![Protocol Version](https://img.shields.io/badge/protocol-v2.7.0-cyan)](https://idevsec.com/creduent)
 [![IANA URI Scheme](https://img.shields.io/badge/IANA-creduent%3A%2F%2F%20(CRI%201045)-purple)](https://www.iana.org/assignments/uri-schemes/prov/creduent)
 [![IETF Draft](https://img.shields.io/badge/IETF-draft--02-blue)](https://datatracker.ietf.org/doc/draft-kanojia-creduent-agent-uri/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://idevsec.com/creduent/licensing)
@@ -163,6 +163,14 @@ Creduent provides native verification tools and classes for the leading AI agent
 - `GET /challenge/{agent_id}` - Generates a secure challenge and nonce for identity verification.
 - `POST /verify-challenge` - Verifies a signed challenge response and issues a short-lived proof token.
 - `GET /public-key` - Retrieves the registry public key used to verify proof tokens.
+- `GET /.well-known/creduent-registry.json` - Publishes Root/Node federation metadata (`CREDUENT-005`).
+- `POST /federation/attest-node` - Root Registry endpoint to attest and register a federated Node registry (admin/multisig protected).
+- `GET /federation/nodes` - Lists all Root-attested Node registries.
+- `DELETE /federation/nodes/{registry_id}` - Revokes a federated Node registry (admin/multisig protected).
+- `POST /attest/third-party` - Stores a signed third-party endorsement (`security_audit`, `compliance`, `runtime_provenance`) after verifying Ed25519 signature and expiry.
+- `GET /attest/{agent_id}/endorsements` - Lists active third-party endorsements for an agent.
+- `GET /attest/{agent_id}/vc` - Exports an agent attestation as a signed W3C Verifiable Credential v2.0 (`CREDUENT-011`).
+- `GET /statuslist/{list_id}` - Serves a signed, compressed bitvector revocation list for $O(1)$ edge verification (`CREDUENT-010`).
 - `GET /dashboard` - Developer dashboard UI at `creduent.idevsec.com/dashboard`.
 - `GET /resolver` - `creduent://` URI resolver UI at `creduent.idevsec.com/resolver`.
 
@@ -179,6 +187,10 @@ The Creduent Protocol is structured as a series of formal standards-track docume
 * **[CREDUENT-006: Dynamic Attestation](standards/CREDUENT-006-dynamic-attestation.md)** - Dynamic prompt and hardware attestation (Draft)
 * **[CREDUENT-007: Delegation Token](standards/CREDUENT-007-delegation.md)** - Creduent Delegation Token (CDT) Specification (Draft)
 * **[CREDUENT-008: Identity-Based Rate Limiting (IBRL)](standards/CREDUENT-008-ibrl.md)** - Identity-based request throttling per cryptographically verified agent identity (Draft)
+* **[CREDUENT-009: Domain Connect](standards/CREDUENT-009-domain-connect.md)** - Automated DNS provisioning via Domain Connect (Draft)
+* **[CREDUENT-010: StatusList Revocation](standards/CREDUENT-010-statuslist.md)** - Compressed bitvector revocation list (`/statuslist/{id}`) for $O(1)$ edge checks
+* **[CREDUENT-011: W3C VC v2.0 Export](standards/CREDUENT-011-w3c-vc.md)** - W3C Verifiable Credential v2.0 export (`eddsa-jcs-2022`) and DID compatibility layer
+* **[Enterprise Node Registry](registry/README.md)** - Open-source, headless Apache-2.0 Creduent Node container package (`CREDUENT-005`)
 
 
 ## Origin and Stewardship

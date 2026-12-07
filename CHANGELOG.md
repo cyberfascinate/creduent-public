@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-08
+
+### Added
+- **Cross-Registry Root-and-Node Trust (`CREDUENT-005` v1.0)**:
+  - Promoted `standards/CREDUENT-005-federation.md` from Draft `0.1` to Active `1.0`, standardizing `creduent://` URIs, `/.well-known/creduent-registry.json`, Root-signed `root_attestation`, 2-hop verification, and Section 7 third-party endorsements (`POST /attest/third-party`, `GET /attest/{agent_id}/endorsements`).
+  - Packaged the open-source headless Enterprise Node Registry in `registry/` (Apache 2.0): `main.py`, `store.py`, `signer.py`, `verifier.py`, `daemon.py`, `audit_log.py` (SHA-256 hash-chained SOC 2 log + `/audit-log/verify`), `env_loader.py`, non-root `Dockerfile`, `docker-compose.yml`, `requirements.txt`, `.env.example`, `README.md`, and `tests/` (`8 passed`).
+  - Marked `Cross-Registry Root-and-Node Trust (CREDUENT-005)`, `Federated attestation`, and `Enterprise Node Registry` complete in `ROADMAP.md` and `standards/README.md`.
+- **StatusList Bitstring Revocation Standard (`CREDUENT-010` Active v1.0)**:
+  - Published `standards/CREDUENT-010-statuslist.md` and added `GET /statuslist/{list_id}` + `status_list` index allocation to `registry/`.
+- **W3C VC v2.0 Export & DID Compatibility (`CREDUENT-011` Active v1.0)**:
+  - Published `standards/CREDUENT-011-w3c-vc.md` and added `GET /attest/{agent_id}/vc` exporting W3C VC v2.0 JSON-LD with `eddsa-jcs-2022` proofs to `registry/`.
+
 ## [2.6.0] - 2026-12-07
 
 ### Added

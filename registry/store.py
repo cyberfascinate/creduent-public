@@ -1,35 +1,42 @@
-import os
-import time
-import json
+# Copyright 2026 IDevSec
+# Licensed under the Apache License, Version 2.0
+
 import contextlib
+import hashlib
+import hmac
+import json
+import os
 import sys
-import traceback
+import time
+from datetime import datetime, timezone
+from typing import Optional
 
-# Add parent directory to path to allow importing from creduent package
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, BASE_DIR)
-from creduent.utils import load_dotenv
+from registry.env_loader import load_local_env
 
-# Load local environment variables if present
-load_dotenv()
+load_local_env()
 
-DB_PATH = "registry_db.json"
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+
+
+def _data_dir() -> str:
+    return os.environ.get("CREDUENT_DATA_DIR", "").strip() or os.path.join(BASE_DIR, ".state")
+
+
+def _db_path(name: str) -> str:
+    return os.path.join(_data_dir(), name)
 
 
 @contextlib.contextmanager
-def file_lock(file_path):
+def file_lock(file_path: str):
     lock_path = file_path + ".lock"
-    # Try opening the lock file
-    f = open(lock_path, "w")
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    f = open(lock_path, "w", encoding="utf-8")
     try:
-        # Cross-platform file locking:
-        # On Windows: msvcrt.locking
-        # On Unix: fcntl.flock
         if os.name == "nt":
             import msvcrt
 
             locked = False
-            for _ in range(50):  # Retry for 5 seconds (50 * 0.1s)
+            for _ in range(50):
                 try:
                     f.seek(0)
                     msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
@@ -43,7 +50,7 @@ def file_lock(file_path):
             import fcntl
 
             locked = False
-            for _ in range(50):  # Retry for 5 seconds
+            for _ in range(50):
                 try:
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     locked = True
@@ -52,7 +59,6 @@ def file_lock(file_path):
                     time.sleep(0.1)
             if not locked:
                 raise IOError("Could not acquire registry file lock on Unix")
-
         yield f
     finally:
         try:
@@ -75,423 +81,299 @@ def file_lock(file_path):
 
 
 def is_redis_configured() -> bool:
-    url = os.environ.get("UPSTASH_REDIS_REST_URL")
-    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN")
-    if not url or not token:
+    if os.environ.get("TESTING") == "True":
         return False
-    if "YOUR_" in url or "YOUR_" in token:
-        return False
-    return True
-
-
-def diagnose_redis():
-    """Logs Redis environment variable status to stderr for debugging."""
-    url = os.environ.get("UPSTASH_REDIS_REST_URL", "")
-    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
-    url_preview = (url[:30] + "...") if len(url) > 30 else url
-    token_set = bool(token and len(token) > 10)
-    print(
-        f"[REDIS DIAG] URL set={bool(url)} url_preview={url_preview!r} "
-        f"token_set={token_set} VERCEL={os.environ.get('VERCEL')}",
-        file=sys.stderr,
+    return bool(
+        os.environ.get("UPSTASH_REDIS_REST_URL")
+        and os.environ.get("UPSTASH_REDIS_REST_TOKEN")
     )
 
 
-_redis_client_cache = None
-
-
 def get_redis_client():
-    global _redis_client_cache
-    if _redis_client_cache is None:
-        url = os.environ.get("UPSTASH_REDIS_REST_URL")
-        token = os.environ.get("UPSTASH_REDIS_REST_TOKEN")
-        from upstash_redis import Redis  # type: ignore
+    from upstash_redis import Redis
 
-        _redis_client_cache = Redis(url=url, token=token)
-    return _redis_client_cache
+    url = os.environ.get("UPSTASH_REDIS_REST_URL")
+    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN")
+    if not url or not token:
+        raise ValueError("Upstash Redis environment variables not set.")
+    return Redis(url=url, token=token)
+
+
+def _read_json_file(path: str, default):
+    if not os.path.exists(path):
+        return default
+    with file_lock(path):
+        with open(path, "r", encoding="utf-8") as f:
+            try:
+                return json.load(f)
+            except Exception:
+                return default
+
+
+def _write_json_file(path: str, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data))
+    with file_lock(path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+def _agent_id_candidates(agent_id: str) -> list[str]:
+    out = [agent_id]
+    if agent_id.startswith("creduent://"):
+        out.append("agent://" + agent_id[len("creduent://") :])
+    elif agent_id.startswith("agent://"):
+        out.append("creduent://" + agent_id[len("agent://") :])
+    return out
 
 
 def save_attestation(agent_id: str, attestation_obj: dict):
-    """
-    Saves or updates an agent attestation in Vercel KV (Upstash Redis) or falls back to local file.
-    """
+    if "status_list" not in attestation_obj:
+        idx = allocate_status_index(agent_id)
+        attestation_obj["status_list"] = {"id": "default", "index": idx}
+    val = json.dumps(attestation_obj)
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.hset("creduent:agents", agent_id, json.dumps(attestation_obj))
-        except Exception as e:
-            print(f"[-] Redis error in save_attestation: {e}", file=sys.stderr)
-            traceback.print_exc(file=sys.stderr)
-            raise
-    else:
-        with file_lock(DB_PATH):
-            db = {}
-            if os.path.exists(DB_PATH):
-                with open(DB_PATH, "r", encoding="utf-8") as f:
-                    try:
-                        db = json.load(f)
-                    except Exception:
-                        db = {}
-            db[agent_id] = attestation_obj
-            with open(DB_PATH, "w", encoding="utf-8") as f:
-                json.dump(db, f, indent=2, ensure_ascii=False)
+        get_redis_client().hset("creduent:attestations", agent_id, val)
+        return
+    path = _db_path("registry_db.json")
+    db = _read_json_file(path, {})
+    db[agent_id] = attestation_obj
+    _write_json_file(path, db)
 
 
-def get_attestation(agent_id: str) -> dict:
-    """
-    Retrieves the attestation object for a given agent_id.
-    """
+def get_attestation(agent_id: str) -> Optional[dict]:
+    candidates = _agent_id_candidates(agent_id)
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            val = client.hget("creduent:agents", agent_id)
-            if val:  # Truthy check: handles empty string "" or None
-                if isinstance(val, dict):
-                    return val
-                try:
-                    return json.loads(val)
-                except Exception:
-                    return val
-        except Exception as e:
-            print(f"[-] Redis storage error in get_attestation: {e}", file=sys.stderr)
+        client = get_redis_client()
+        for cid in candidates:
+            val = client.hget("creduent:attestations", cid)
+            if val:
+                return val if isinstance(val, dict) else json.loads(val)
         return None
-    else:
-        with file_lock(DB_PATH):
-            if not os.path.exists(DB_PATH):
-                return None
-            with open(DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                    val = db.get(agent_id)
-                    return val if val else None
-                except Exception:
-                    return None
+    db = _read_json_file(_db_path("registry_db.json"), {})
+    for cid in candidates:
+        val = db.get(cid)
+        if val:
+            return json.loads(val) if isinstance(val, str) else val
+    return None
+
+
+def list_agents() -> list[dict]:
+    if is_redis_configured():
+        raw = get_redis_client().hgetall("creduent:attestations") or {}
+        return [v if isinstance(v, dict) else json.loads(v) for v in raw.values()]
+    db = _read_json_file(_db_path("registry_db.json"), {})
+    return [json.loads(v) if isinstance(v, str) else v for v in db.values()]
 
 
 def revoke_agent(agent_id: str):
-    """
-    Revokes (removes) an agent's attestation.
-    """
+    candidates = _agent_id_candidates(agent_id)
+    idx = get_status_index(agent_id)
+    if idx is not None:
+        mark_status_revoked(idx)
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.hdel("creduent:agents", agent_id)
-        except Exception as e:
-            print(f"[-] Redis error in revoke_agent: {e}", file=sys.stderr)
-            traceback.print_exc(file=sys.stderr)
-            raise
-    else:
-        with file_lock(DB_PATH):
-            if not os.path.exists(DB_PATH):
-                return
-            with open(DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                except Exception:
-                    return
-            if agent_id in db:
-                del db[agent_id]
-                with open(DB_PATH, "w", encoding="utf-8") as f:
-                    json.dump(db, f, indent=2, ensure_ascii=False)
+        client = get_redis_client()
+        for cid in candidates:
+            client.sadd("creduent:revoked", cid)
+            raw = client.hget("creduent:attestations", cid)
+            if raw:
+                att = raw if isinstance(raw, dict) else json.loads(raw)
+                att["level"] = "revoked"
+                client.hset("creduent:attestations", cid, json.dumps(att))
+        return
+    rev_path = _db_path("revoked_ids.json")
+    revoked = set(_read_json_file(rev_path, []))
+    revoked.update(candidates)
+    _write_json_file(rev_path, sorted(revoked))
+
+    db_path = _db_path("registry_db.json")
+    db = _read_json_file(db_path, {})
+    changed = False
+    for cid in candidates:
+        if cid in db:
+            att = json.loads(db[cid]) if isinstance(db[cid], str) else dict(db[cid])
+            att["level"] = "revoked"
+            db[cid] = att
+            changed = True
+    if changed:
+        _write_json_file(db_path, db)
 
 
-# ---------------------------------------------------------------------------
-# Webhook storage — Redis hash "creduent:webhooks" or local webhooks_db.json
-# ---------------------------------------------------------------------------
-
-WEBHOOKS_DB_PATH = os.path.join(BASE_DIR, "registry", "webhooks_db.json")
+def is_revoked(agent_id: str) -> bool:
+    candidates = _agent_id_candidates(agent_id)
+    if is_redis_configured():
+        client = get_redis_client()
+        return any(bool(client.sismember("creduent:revoked", cid)) for cid in candidates)
+    revoked = set(_read_json_file(_db_path("revoked_ids.json"), []))
+    return any(cid in revoked for cid in candidates)
 
 
 def _derive_webhook_secret(agent_id: str) -> str:
-    import hashlib
-    salt = os.environ.get("CREDUENT_WEBHOOK_SALT", "default_creduent_salt_2026")
-    h = hashlib.sha256(f"{agent_id}|{salt}".encode("utf-8"))
-    return f"whsec_legacy_{h.hexdigest()[:32]}"
+    master = os.environ.get("CREDUENT_REGISTRY_KEY", "creduent-node-webhook-seed").encode(
+        "utf-8"
+    )
+    return hmac.new(master, agent_id.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def save_webhook(agent_id: str, webhook_url: str) -> str:
-    """Persist an agent -> webhook configuration mapping. Returns the webhook secret."""
-    import secrets
-    secret = f"whsec_{secrets.token_hex(24)}"
-    config = {
-        "url": webhook_url,
-        "secret": secret
-    }
-    val = json.dumps(config)
-
+    secret = _derive_webhook_secret(agent_id)
+    record = {"webhook_url": webhook_url, "secret": secret}
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.hset("creduent:webhooks", agent_id, val)
-        except Exception as e:
-            print(f"[-] Redis error in save_webhook: {e}", file=sys.stderr)
-            traceback.print_exc(file=sys.stderr)
-            raise
-    else:
-        # Local-dev fallback: read-modify-write with file lock
-        os.makedirs(os.path.dirname(WEBHOOKS_DB_PATH), exist_ok=True)
-        if not os.path.exists(WEBHOOKS_DB_PATH):
-            with open(WEBHOOKS_DB_PATH, "w", encoding="utf-8") as f:
-                f.write("{}")
-        with file_lock(WEBHOOKS_DB_PATH):
-            with open(WEBHOOKS_DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                except Exception:
-                    db = {}
-            db[agent_id] = val
-            with open(WEBHOOKS_DB_PATH, "w", encoding="utf-8") as f:
-                json.dump(db, f, indent=2, ensure_ascii=False)
+        get_redis_client().hset("creduent:webhooks", agent_id, json.dumps(record))
+        return secret
+    path = _db_path("webhooks_db.json")
+    db = _read_json_file(path, {})
+    db[agent_id] = record
+    _write_json_file(path, db)
     return secret
 
 
-def get_webhook_config(agent_id: str) -> dict:
-    """Return the webhook configuration dict {"url": url, "secret": secret} or None."""
-    val = None
+def get_webhook(agent_id: str) -> Optional[str]:
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            val = client.hget("creduent:webhooks", agent_id)
-            if isinstance(val, bytes):
-                val = val.decode("utf-8")
-        except Exception as e:
-            print(f"[-] Redis error in get_webhook_config: {e}", file=sys.stderr)
+        raw = get_redis_client().hget("creduent:webhooks", agent_id)
+        if not raw:
             return None
-    else:
-        if not os.path.exists(WEBHOOKS_DB_PATH):
-            return None
-        with file_lock(WEBHOOKS_DB_PATH):
-            with open(WEBHOOKS_DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                    val = db.get(agent_id)
-                except Exception:
-                    return None
-
-    if not val:
-        return None
-
-    # Attempt to parse as JSON config. If it fails, it's a legacy URL string.
-    if isinstance(val, str):
-        val = val.strip()
-        if val.startswith("{") and val.endswith("}"):
-            try:
-                data = json.loads(val)
-                if isinstance(data, dict) and "url" in data:
-                    if "secret" not in data:
-                        data["secret"] = _derive_webhook_secret(agent_id)
-                    return data
-            except Exception:
-                pass
-        
-        # Legacy fallback
-        return {
-            "url": val,
-            "secret": _derive_webhook_secret(agent_id)
-        }
-    elif isinstance(val, dict) and "url" in val:
-        if "secret" not in val:
-            val["secret"] = _derive_webhook_secret(agent_id)
-        return val
-
-    return None
-
-
-def get_webhook(agent_id: str):
-    """Return the webhook URL for an agent, or None (for backwards compatibility)."""
-    cfg = get_webhook_config(agent_id)
-    return cfg["url"] if cfg else None
-
-
-def list_webhooks_configs() -> dict:
-    """Return the full {agent_id: {"url": url, "secret": secret}} mapping."""
-    raw_webhooks = {}
-    if is_redis_configured():
-        try:
-            client = get_redis_client()
-            raw = client.hgetall("creduent:webhooks")
-            if raw:
-                for k, v in raw.items():
-                    key = k.decode("utf-8") if isinstance(k, bytes) else k
-                    val = v.decode("utf-8") if isinstance(v, bytes) else v
-                    raw_webhooks[key] = val
-        except Exception as e:
-            print(f"[-] Redis error in list_webhooks_configs: {e}", file=sys.stderr)
-            return {}
-    else:
-        if not os.path.exists(WEBHOOKS_DB_PATH):
-            return {}
-        with file_lock(WEBHOOKS_DB_PATH):
-            with open(WEBHOOKS_DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    raw_webhooks = json.load(f)
-                except Exception:
-                    return {}
-
-    result = {}
-    for agent_id, val in raw_webhooks.items():
-        if isinstance(val, str):
-            val = val.strip()
-            if val.startswith("{") and val.endswith("}"):
-                try:
-                    data = json.loads(val)
-                    if isinstance(data, dict) and "url" in data:
-                        if "secret" not in data:
-                            data["secret"] = _derive_webhook_secret(agent_id)
-                        result[agent_id] = data
-                        continue
-                except Exception:
-                    pass
-            # Legacy fallback
-            result[agent_id] = {
-                "url": val,
-                "secret": _derive_webhook_secret(agent_id)
-            }
-        elif isinstance(val, dict) and "url" in val:
-            if "secret" not in val:
-                val["secret"] = _derive_webhook_secret(agent_id)
-            result[agent_id] = val
-    return result
-
-
-def list_webhooks() -> dict:
-    """Return the full {agent_id: webhook_url} mapping (for backwards compatibility)."""
-    configs = list_webhooks_configs()
-    return {agent_id: cfg["url"] for agent_id, cfg in configs.items()}
-
-
-def delete_webhook(agent_id: str):
-    """Remove a webhook registration."""
-    if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.hdel("creduent:webhooks", agent_id)
-        except Exception as e:
-            print(f"[-] Redis error in delete_webhook: {e}", file=sys.stderr)
-    else:
-        if not os.path.exists(WEBHOOKS_DB_PATH):
-            return
-        with file_lock(WEBHOOKS_DB_PATH):
-            with open(WEBHOOKS_DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                except Exception:
-                    return
-            if agent_id in db:
-                del db[agent_id]
-                with open(WEBHOOKS_DB_PATH, "w", encoding="utf-8") as f:
-                    json.dump(db, f, indent=2, ensure_ascii=False)
-
-
-def list_agents() -> list:
-    """
-    Lists all registered agents and their attestations.
-    """
-    if is_redis_configured():
-        try:
-            client = get_redis_client()
-            vals = client.hvals("creduent:agents")
-            agents = []
-            for val in vals:
-                if not val:  # Skip falsy/empty values
-                    continue
-                if isinstance(val, dict):
-                    agents.append(val)
-                else:
-                    try:
-                        parsed = json.loads(val)
-                        if parsed:
-                            agents.append(parsed)
-                    except Exception:
-                        agents.append(val)
-            return agents
-        except Exception as e:
-            print(f"[-] Redis storage error in list_agents: {e}", file=sys.stderr)
-            return []
-    else:
-        with file_lock(DB_PATH):
-            if not os.path.exists(DB_PATH):
-                return []
-            with open(DB_PATH, "r", encoding="utf-8") as f:
-                try:
-                    db = json.load(f)
-                    return [v for v in db.values() if v]
-                except Exception:
-                    return []
-
-
-CHALLENGE_DB = {}
-
-
-def _prune_expired_challenges():
-    """Removes expired challenges from the in-memory CHALLENGE_DB fallback to prevent memory leaks."""
-    now = time.time()
-    expired = [k for k, (_, expiry) in CHALLENGE_DB.items() if now >= expiry]
-    for k in expired:
-        CHALLENGE_DB.pop(k, None)
+        obj = raw if isinstance(raw, dict) else json.loads(raw)
+        return obj.get("webhook_url")
+    db = _read_json_file(_db_path("webhooks_db.json"), {})
+    obj = db.get(agent_id)
+    if isinstance(obj, dict):
+        return obj.get("webhook_url")
+    return obj
 
 
 def save_challenge(agent_id: str, nonce: str, challenge_obj: dict):
-    """
-    Saves a generated challenge object with a 5-minute TTL.
-    """
-    key = f"challenge:{agent_id}:{nonce}"
+    key = f"{agent_id}:{nonce}"
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.set(key, json.dumps(challenge_obj), ex=300)
-            return
-        except Exception as e:
-            print(f"[-] Redis error in save_challenge: {e}", file=sys.stderr)
-
-    # Fallback to local memory
-    _prune_expired_challenges()
-    CHALLENGE_DB[key] = (challenge_obj, time.time() + 300)
+        get_redis_client().hset("creduent:challenges", key, json.dumps(challenge_obj))
+        return
+    path = _db_path("challenges_db.json")
+    db = _read_json_file(path, {})
+    db[key] = challenge_obj
+    _write_json_file(path, db)
 
 
-def get_challenge(agent_id: str, nonce: str) -> dict:
-    """
-    Retrieves the challenge object if it exists and has not expired.
-    """
-    key = f"challenge:{agent_id}:{nonce}"
+def get_challenge(agent_id: str, nonce: str) -> Optional[dict]:
+    key = f"{agent_id}:{nonce}"
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            val = client.get(key)
-            if val:
-                try:
-                    return json.loads(val)
-                except Exception:
-                    return val
+        raw = get_redis_client().hget("creduent:challenges", key)
+        if not raw:
             return None
-        except Exception as e:
-            print(f"[-] Redis error in get_challenge: {e}", file=sys.stderr)
-
-    # Fallback to local memory
-    _prune_expired_challenges()
-    if key in CHALLENGE_DB:
-        val, expiry = CHALLENGE_DB[key]
-        if time.time() < expiry:
-            return val
-        else:
-            del CHALLENGE_DB[key]
-    return None
+        return raw if isinstance(raw, dict) else json.loads(raw)
+    db = _read_json_file(_db_path("challenges_db.json"), {})
+    return db.get(key)
 
 
 def delete_challenge(agent_id: str, nonce: str):
-    """
-    Deletes the challenge object to ensure one-time use.
-    """
-    key = f"challenge:{agent_id}:{nonce}"
+    key = f"{agent_id}:{nonce}"
     if is_redis_configured():
-        try:
-            client = get_redis_client()
-            client.delete(key)
-            return
-        except Exception as e:
-            print(f"[-] Redis error in delete_challenge: {e}", file=sys.stderr)
+        get_redis_client().hdel("creduent:challenges", key)
+        return
+    path = _db_path("challenges_db.json")
+    db = _read_json_file(path, {})
+    if key in db:
+        del db[key]
+        _write_json_file(path, db)
 
-    # Fallback to local memory
-    _prune_expired_challenges()
-    if key in CHALLENGE_DB:
-        del CHALLENGE_DB[key]
+
+def save_endorsement(agent_id: str, endorsement: dict):
+    if is_redis_configured():
+        client = get_redis_client()
+        raw = client.hget("creduent:endorsements", agent_id)
+        items = (
+            raw
+            if isinstance(raw, list)
+            else (json.loads(raw) if isinstance(raw, str) and raw else [])
+        )
+        items = [
+            e
+            for e in items
+            if not (
+                e.get("attester_id") == endorsement.get("attester_id")
+                and e.get("claim_type") == endorsement.get("claim_type")
+            )
+        ]
+        items.append(endorsement)
+        client.hset("creduent:endorsements", agent_id, json.dumps(items))
+        return
+    path = _db_path("endorsements_db.json")
+    db = _read_json_file(path, {})
+    items = db.get(agent_id, [])
+    items = [
+        e
+        for e in items
+        if not (
+            e.get("attester_id") == endorsement.get("attester_id")
+            and e.get("claim_type") == endorsement.get("claim_type")
+        )
+    ]
+    items.append(endorsement)
+    db[agent_id] = items
+    _write_json_file(path, db)
+
+
+def get_endorsements(agent_id: str) -> list[dict]:
+    if is_redis_configured():
+        raw = get_redis_client().hget("creduent:endorsements", agent_id)
+        if not raw:
+            return []
+        return raw if isinstance(raw, list) else json.loads(raw)
+    db = _read_json_file(_db_path("endorsements_db.json"), {})
+    return db.get(agent_id, [])
+
+
+def allocate_status_index(agent_id: str, list_id: str = "default") -> int:
+    """Assigns or returns a stable bitstring index for agent_id (CREDUENT-010)."""
+    if is_redis_configured():
+        client = get_redis_client()
+        existing = client.hget(f"creduent:statuslist:idx:{list_id}", agent_id)
+        if existing is not None:
+            return int(existing)
+        idx = int(client.incr(f"creduent:statuslist:seq:{list_id}")) - 1
+        client.hset(f"creduent:statuslist:idx:{list_id}", agent_id, str(idx))
+        return idx
+
+    path = _db_path(f"statuslist_{list_id}.json")
+    state = _read_json_file(path, {"next_index": 0, "indices": {}, "revoked": []})
+    if agent_id in state["indices"]:
+        return int(state["indices"][agent_id])
+    idx = int(state.get("next_index", 0))
+    state["indices"][agent_id] = idx
+    state["next_index"] = idx + 1
+    _write_json_file(path, state)
+    return idx
+
+
+def get_status_index(agent_id: str, list_id: str = "default") -> Optional[int]:
+    if is_redis_configured():
+        val = get_redis_client().hget(f"creduent:statuslist:idx:{list_id}", agent_id)
+        return int(val) if val is not None else None
+    path = _db_path(f"statuslist_{list_id}.json")
+    state = _read_json_file(path, {"next_index": 0, "indices": {}, "revoked": []})
+    for cid in _agent_id_candidates(agent_id):
+        if cid in state["indices"]:
+            return int(state["indices"][cid])
+    return None
+
+
+def mark_status_revoked(index: int, list_id: str = "default"):
+    if is_redis_configured():
+        get_redis_client().sadd(f"creduent:statuslist:rev:{list_id}", str(index))
+        return
+    path = _db_path(f"statuslist_{list_id}.json")
+    state = _read_json_file(path, {"next_index": 0, "indices": {}, "revoked": []})
+    rev_set = set(state.get("revoked", []))
+    rev_set.add(int(index))
+    state["revoked"] = sorted(rev_set)
+    _write_json_file(path, state)
+
+
+def get_revoked_status_indices(list_id: str = "default") -> list[int]:
+    if is_redis_configured():
+        members = get_redis_client().smembers(f"creduent:statuslist:rev:{list_id}") or []
+        return sorted(int(m) for m in members)
+    path = _db_path(f"statuslist_{list_id}.json")
+    state = _read_json_file(path, {"next_index": 0, "indices": {}, "revoked": []})
+    return sorted(int(i) for i in state.get("revoked", []))

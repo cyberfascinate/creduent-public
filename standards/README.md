@@ -12,11 +12,13 @@ This directory contains the formal standards-track documents for the Creduent Pr
 | [CREDUENT-002](CREDUENT-002-attestation.md) | Attestation Specification | Active | 0.3 |
 | [CREDUENT-003](CREDUENT-003-registry-api.md) | Registry API Specification | Active | 0.3 |
 | [CREDUENT-004](CREDUENT-004-uri-resolution.md) | Agent URI Resolution | Active | 0.3 |
-| [CREDUENT-005](CREDUENT-005-federation.md) | Federation and Cross-Registry Trust | Draft | 0.1 |
+| [CREDUENT-005](CREDUENT-005-federation.md) | Federation and Cross-Registry Trust | Active | 1.0 |
 | [CREDUENT-006](CREDUENT-006-dynamic-attestation.md) | Dynamic Prompt and Hardware Attestation | Draft | 0.2 |
 | [CREDUENT-007](CREDUENT-007-delegation.md) | Creduent Delegation Token (CDT) Specification | Draft | 0.1 |
 | [CREDUENT-008](CREDUENT-008-ibrl.md) | Identity-Based Rate Limiting (IBRL) Specification | Draft | 0.1 |
 | [CREDUENT-009](CREDUENT-009-domain-connect.md) | Automated DNS Provisioning via Domain Connect | Draft | 0.1 |
+| [CREDUENT-010](CREDUENT-010-statuslist.md) | StatusList Bitstring Revocation Standard | Active | 1.0 |
+| [CREDUENT-011](CREDUENT-011-w3c-vc.md) | W3C VC v2.0 Export & DID Compatibility Layer | Active | 1.0 |
 
 ---
 
