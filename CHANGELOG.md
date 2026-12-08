@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-08
+
+### Added
+- **Least-Disclosure Capability Discovery (`CREDUENT-012` Active v1.0)**:
+  - Published `standards/CREDUENT-012-discovery.md` defining privacy-preserving capability queries (`GET /agents?capability=...`), minimal least-disclosure response projection, and `public`/`fleet` visibility gating.
+  - Updated `registry/` (`main.py`, `signer.py`, `tests/test_discovery.py`) with `visibility` (`public`/`fleet`), `protocol`/`trust_level`/`limit` filters, and PoP/admin gating for `fleet` agents.
+- **Ephemeral Subagent Pointer Resolution (`CREDUENT-013` Active v1.0)**:
+  - Published `standards/CREDUENT-013-ephemeral-pointers.md` defining short-lived (`<= 3600s`), CDT-bound (`CREDUENT-007`) `#ephemeral:<nonce>` pointers anchored to DNSSEC-verified parent keys.
+  - Added stateless `POST /ephemeral/verify` in `registry/main.py` and `registry/tests/test_ephemeral.py` with cascade parent revocation checks.
+- **Interoperable Agent Metadata Exporter (`GET /attest/{agent_id}/facts`)**:
+  - Added `GET /attest/{agent_id}/facts?format=nanda|oasf|vc_v2` in `registry/main.py` (`registry/tests/test_vc.py`).
+
 ## [2.7.0] - 2026-12-08
 
 ### Added

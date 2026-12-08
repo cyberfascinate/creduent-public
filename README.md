@@ -1,6 +1,6 @@
 # Creduent: Open Standard for AI Agent Identity & Trust
 
-[![Protocol Version](https://img.shields.io/badge/protocol-v2.7.0-cyan)](https://idevsec.com/creduent)
+[![Protocol Version](https://img.shields.io/badge/protocol-v2.8.0-cyan)](https://idevsec.com/creduent)
 [![IANA URI Scheme](https://img.shields.io/badge/IANA-creduent%3A%2F%2F%20(CRI%201045)-purple)](https://www.iana.org/assignments/uri-schemes/prov/creduent)
 [![IETF Draft](https://img.shields.io/badge/IETF-draft--02-blue)](https://datatracker.ietf.org/doc/draft-kanojia-creduent-agent-uri/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://idevsec.com/creduent/licensing)

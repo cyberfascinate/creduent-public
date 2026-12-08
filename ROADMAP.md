@@ -82,6 +82,9 @@ Kashish Kanojia is the creator of the Creduent Protocol, reference registry, sig
 * [x] **Deterministic Admission Gate (`evaluate_admission`)**: Implemented single-call `allow` / `require_approval` / `deny` policy enforcement (`evaluateAdmission` in `creduent-js`, `evaluate_admission` in `creduent-python`) combining identity, DNSSEC, tool-schema pinning, CDT delegation, and `ProvenanceGuard`.
 * [x] **StatusList Bitstring Revocation Standard (`CREDUENT-010`)**: Compressed bitvector revocation list (`/statuslist/{id}`) for constant-time $O(1)$ edge verification (`standards/CREDUENT-010-statuslist.md`, `creduent-vercel`, `creduent-public/registry`, and all 3 SDKs).
 * [x] **W3C VC v2 Export & DID Compatibility Layer (`CREDUENT-011`)**: Out-of-the-box W3C Verifiable Credential v2.0 export (`eddsa-jcs-2022` proof + `CREDUENT-010` `credentialStatus`) from attestations and third-party endorsements (`standards/CREDUENT-011-w3c-vc.md`, `GET /attest/{agent_id}/vc`, and all 3 SDKs).
+* [x] **Least-Disclosure Capability Discovery API (`CREDUENT-012`)**: Privacy-preserving capability queries (`GET /agents?capability=...`), `public`/`fleet` visibility gating, and minimal projection across `standards/CREDUENT-012-discovery.md`, both registries, all 3 SDKs, and CLI.
+* [x] **Ephemeral Subagent Pointer Resolution (`CREDUENT-013`)**: Short-lived (`<= 3600s`), CDT-signed (`CREDUENT-007`) `#ephemeral:<nonce>` subagent pointers anchored to DNSSEC-verified parent keys across `standards/CREDUENT-013-ephemeral-pointers.md`, stateless `POST /ephemeral/verify`, all 3 SDKs, and CLI.
+* [x] **Interoperable Agent Metadata Exporter (`export_agent_facts()`)**: Cross-catalog projection helpers for NANDA `AgentFacts`, OASF, and W3C VC v2.0 across `GET /attest/{agent_id}/facts`, all 3 SDKs, and CLI.
 
 ---
 
