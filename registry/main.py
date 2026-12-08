@@ -498,6 +498,63 @@ def get_agent_endorsements(agent_id: str, request: Request):
     return {"agent_id": normalized, "endorsements": items}
 
 
+@router.get("/attest/{agent_id:path}/facts")
+def export_agent_facts_endpoint(agent_id: str, request: Request, format: str = "nanda"):
+    """Projects an agent attestation into NANDA AgentFacts, OASF, or W3C VC v2.0."""
+    check_rate_limit(request)
+    fmt = format.strip().lower()
+    if fmt in ("vc", "vc_v2", "vc-v2"):
+        return export_agent_vc(agent_id, request)
+    normalized = normalize_agent_uri(agent_id)
+    if is_revoked(normalized):
+        raise HTTPException(status_code=410, detail="Agent attestation revoked.")
+    att = get_attestation(normalized)
+    if not att:
+        raise HTTPException(status_code=404, detail=f"Agent '{normalized}' not found.")
+
+    from creduent.did import agent_to_did
+
+    did = agent_to_did(normalized) if "://" in normalized else normalized
+    protocol = att.get("protocol") or "https"
+    endpoint = att.get("endpoint") or ""
+    caps = list(att.get("capabilities") or [])
+    if fmt == "nanda":
+        out = {
+            "schema": "nanda:AgentFacts/v1",
+            "agent_id": normalized,
+            "did": did,
+            "name": normalized.rsplit("/", 1)[-1],
+            "trust_level": att.get("level", "verified"),
+            "endpoints": [{"protocol": protocol, "url": endpoint}] if endpoint else [],
+            "capabilities": caps,
+            "verification": {
+                "public_key": att.get("public_key", ""),
+                "status_list": att.get("status_list"),
+            },
+        }
+        if att.get("expires_at"):
+            out["valid_until"] = att["expires_at"]
+        return out
+    if fmt == "oasf":
+        return {
+            "schema_version": "0.7.0",
+            "agent_id": normalized,
+            "did": did,
+            "name": normalized.rsplit("/", 1)[-1],
+            "skills": [{"name": c} for c in caps],
+            "locators": [{"type": protocol, "url": endpoint}] if endpoint else [],
+            "extensions": {
+                "creduent": {
+                    "public_key": att.get("public_key", ""),
+                    "trust_level": att.get("level", "verified"),
+                    "protocol": protocol,
+                    "status_list": att.get("status_list"),
+                }
+            },
+        }
+    raise HTTPException(status_code=400, detail="format must be 'nanda', 'oasf', or 'vc_v2'.")
+
+
 @router.get("/attest/{agent_id:path}/vc")
 def export_agent_vc(agent_id: str, request: Request):
     """Exports an agent's attestation as a W3C Verifiable Credential v2.0 (CREDUENT-011)."""

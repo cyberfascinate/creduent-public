@@ -49,3 +49,10 @@ def test_export_agent_vc_endpoint():
     body = {k: v for k, v in vc.items() if k != "proof"}
     reg_pub_key.verify(sig, canonicalize(body).encode("utf-8"))
 
+    nanda = client.get("/attest/creduent://acme.com/vcbot/facts?format=nanda")
+    assert nanda.status_code == 200
+    assert nanda.json()["schema"] == "nanda:AgentFacts/v1"
+    oasf = client.get("/attest/creduent://acme.com/vcbot/facts?format=oasf")
+    assert oasf.status_code == 200
+    assert oasf.json()["schema_version"] == "0.7.0"
+
