@@ -185,6 +185,11 @@ class DirectAttestRequest(BaseModel):
     protocol: str | None = None
 
 
+class EphemeralVerifyRequest(BaseModel):
+    pointer: dict
+    required_capability: str | None = None
+
+
 class VerifyRequest(BaseModel):
     document: dict
     expected_agent_id: str | None = None
@@ -375,7 +380,91 @@ def verify_document_endpoint(req: VerifyRequest, request: Request):
     reason = getattr(res, "reason", None) or getattr(res, "error", None) or (
         "ok" if res.valid else "verification failed"
     )
-    return {"valid": res.valid, "agent_id": res.agent_id, "reason": reason}
+    return {
+        "valid": True,
+        "agent_id": res.agent_id,
+        "reason": reason,
+    } if False else {"valid": res.valid, "agent_id": res.agent_id, "reason": reason}
+
+
+@router.post("/ephemeral/verify")
+def verify_ephemeral_endpoint(req: EphemeralVerifyRequest, request: Request):
+    """Statelessly verifies a CREDUENT-013 Ephemeral Subagent Pointer against its parent attestation."""
+    check_rate_limit(request)
+    p = req.pointer or {}
+    parent_raw = str(p.get("parent_agent_id", "")).strip()
+    sub_id = str(p.get("subagent_id", "")).strip()
+    sub_pub = str(p.get("subagent_public_key", "")).strip()
+    if not parent_raw:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Missing parent_agent_id"}
+    try:
+        parent_id = normalize_agent_uri(parent_raw)
+    except Exception:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Invalid parent_agent_id"}
+
+    if is_revoked(parent_id):
+        return {"valid": False, "subagent_id": sub_id, "reason": "Parent attestation revoked"}
+    parent_att = get_attestation(parent_id)
+    if not parent_att or not parent_att.get("public_key"):
+        return {"valid": False, "subagent_id": sub_id, "reason": "Parent attestation not found"}
+
+    now_utc = datetime.now(timezone.utc)
+    if not _is_agent_active(parent_att, now_utc):
+        return {"valid": False, "subagent_id": sub_id, "reason": "Parent attestation inactive"}
+
+    if p.get("type") != "EphemeralSubagentPointer":
+        return {"valid": False, "subagent_id": sub_id, "reason": "Invalid pointer type"}
+    if not sub_id.startswith(f"{parent_id.split('#', 1)[0]}#ephemeral:"):
+        return {"valid": False, "subagent_id": sub_id, "reason": "subagent_id not anchored to parent"}
+    if not sub_pub.startswith("ed25519:"):
+        return {"valid": False, "subagent_id": sub_id, "reason": "Invalid subagent_public_key"}
+
+    try:
+        issued_dt = datetime.fromisoformat(str(p.get("issued_at", "")).replace("Z", "+00:00"))
+        expires_dt = datetime.fromisoformat(str(p.get("expires_at", "")).replace("Z", "+00:00"))
+    except Exception:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Invalid timestamps"}
+
+    if expires_dt <= now_utc:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Ephemeral pointer expired"}
+    ttl = (expires_dt - issued_dt).total_seconds()
+    if ttl <= 0 or ttl > 3600:
+        return {"valid": False, "subagent_id": sub_id, "reason": "TTL exceeds 3600s"}
+
+    caps = list(p.get("capabilities") or [])
+    parent_caps = parent_att.get("capabilities")
+    if parent_caps is not None:
+        allowed = {str(c) for c in parent_caps}
+        if "*" not in allowed and not set(caps).issubset(allowed):
+            return {"valid": False, "subagent_id": sub_id, "reason": "Privilege escalation"}
+    if req.required_capability and req.required_capability not in caps and "*" not in caps:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Required capability missing"}
+
+    sig_b64 = str(p.get("signature", ""))
+    if not sig_b64:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Missing signature"}
+
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from creduent.crypto import canonicalize
+    import base64
+
+    try:
+        pub_raw = base64.b64decode(parent_att["public_key"].split(":", 1)[1])
+        pub_key = ed25519.Ed25519PublicKey.from_public_bytes(pub_raw)
+        unsigned = {k: v for k, v in p.items() if k != "signature"}
+        pub_key.verify(base64.b64decode(sig_b64), canonicalize(unsigned).encode("utf-8"))
+    except Exception:
+        return {"valid": False, "subagent_id": sub_id, "reason": "Invalid signature"}
+
+    return {
+        "valid": True,
+        "parent_agent_id": parent_id,
+        "subagent_id": sub_id,
+        "subagent_public_key": sub_pub,
+        "capabilities": caps,
+        "expires_at": p.get("expires_at"),
+        "reason": "ok",
+    }
 
 
 @router.post("/attest/third-party")
