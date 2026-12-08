@@ -21,9 +21,13 @@ Open-source, headless (API-only) Creduent Node registry package licensed under *
    cp .env.example .env
    # Populate CREDUENT_REGISTRY_KEY, CREDUENT_ROOT_ATTESTATION, and CREDUENT_ADMIN_KEY
    ```
-4. Launch the container stack:
+4. Launch the container stack (or pull the prebuilt multi-arch image from GHCR / Docker Hub):
    ```bash
    docker compose up -d --build
+   # Or pull prebuilt v2.7.0 image directly:
+   docker pull ghcr.io/idevsec/creduent:2.7.0
+   # Docker Hub mirror:
+   docker pull idevsec/creduent:2.7.0
    ```
 5. Verify federation metadata and health:
    ```bash
