@@ -112,7 +112,7 @@ def sign_attestation(agent_data: dict, level: str = "unverified") -> dict:
         "domain": agent_data["domain"],
     }
 
-    for key in ["capabilities", "owner", "endpoint"]:
+    for key in ["capabilities", "owner", "endpoint", "visibility", "protocol"]:
         if key in agent_data and agent_data[key] is not None:
             attestation_obj[key] = agent_data[key]
 

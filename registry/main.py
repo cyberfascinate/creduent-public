@@ -170,6 +170,8 @@ class RegisterRequest(BaseModel):
     agent_id: str
     domain: str
     agent_json_url: str
+    visibility: str | None = None
+    protocol: str | None = None
 
 
 class DirectAttestRequest(BaseModel):
@@ -179,6 +181,8 @@ class DirectAttestRequest(BaseModel):
     capabilities: list[str] | None = None
     owner: str | None = None
     endpoint: str | None = None
+    visibility: str | None = None
+    protocol: str | None = None
 
 
 class VerifyRequest(BaseModel):
@@ -310,6 +314,9 @@ def register(req: RegisterRequest, request: Request):
     owner = doc.get("owner") or doc.get("identity", {}).get("owner")
     endpoint = doc.get("endpoint") or doc.get("identity", {}).get("endpoint")
 
+    visibility = _normalize_visibility(req.visibility or doc.get("visibility"))
+    protocol = req.protocol or doc.get("protocol")
+
     att = sign_attestation(
         {
             "agent_id": agent_id,
@@ -318,6 +325,8 @@ def register(req: RegisterRequest, request: Request):
             "capabilities": caps,
             "owner": owner,
             "endpoint": endpoint,
+            "visibility": visibility,
+            "protocol": protocol,
         },
         level="verified",
     )
@@ -335,6 +344,8 @@ def direct_attest(req: DirectAttestRequest, request: Request):
     if req.endpoint:
         _validate_https_url(req.endpoint)
 
+    visibility = _normalize_visibility(req.visibility)
+
     att = sign_attestation(
         {
             "agent_id": agent_id,
@@ -343,6 +354,8 @@ def direct_attest(req: DirectAttestRequest, request: Request):
             "capabilities": req.capabilities,
             "owner": req.owner,
             "endpoint": req.endpoint,
+            "visibility": visibility,
+            "protocol": req.protocol,
         },
         level="trusted",
     )
@@ -470,10 +483,181 @@ def get_attest(agent_id: str, request: Request, response: Response):
     return att
 
 
+def _normalize_visibility(raw: str | None) -> str:
+    vis = (raw or "public").strip().lower()
+    if vis not in ("public", "fleet"):
+        raise HTTPException(
+            status_code=400, detail="visibility must be 'public' or 'fleet'."
+        )
+    return vis
+
+
+def _is_fleet_authorized(request: Request) -> bool:
+    try:
+        verify_admin_authorization(request)
+        return True
+    except HTTPException:
+        pass
+
+    caller_id = request.headers.get("X-Creduent-Agent")
+    pop_sig = request.headers.get("X-Creduent-PoP")
+    pop_ts = request.headers.get("X-Creduent-PoP-Timestamp")
+    if not caller_id or not pop_sig or not pop_ts:
+        return False
+
+    try:
+        norm_caller = normalize_agent_uri(caller_id)
+    except Exception:
+        return False
+    if is_revoked(norm_caller):
+        return False
+    caller_att = get_attestation(norm_caller)
+    if not caller_att or not caller_att.get("public_key"):
+        return False
+
+    try:
+        from creduent import verify_pop_header
+
+        return bool(
+            verify_pop_header(
+                pop_signature=pop_sig.strip(),
+                timestamp=pop_ts.strip(),
+                delegate_public_key=caller_att["public_key"],
+                http_method="GET",
+                uri_path=request.url.path,
+                token_id=norm_caller,
+            )
+        )
+    except Exception:
+        return False
+
+
+def _is_agent_active(agent: dict, now_utc: datetime) -> bool:
+    agent_id = agent.get("agent_id", "")
+    if is_revoked(agent_id):
+        return False
+    if agent.get("status") in ("revoked", "expired", "degraded") or agent.get("level") in (
+        "revoked",
+        "expired",
+        "degraded",
+    ):
+        return False
+    expires_at_str = agent.get("expires_at")
+    if expires_at_str:
+        try:
+            exp_dt = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00"))
+            if exp_dt <= now_utc:
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def _project_least_disclosure(
+    agent: dict, matched_cap: str | None, registry_id: str
+) -> dict:
+    from creduent.did import agent_to_did
+
+    agent_id = agent.get("agent_id", "")
+    did = agent_to_did(agent_id) if "://" in agent_id else agent_id
+    entry: dict = {
+        "agent_id": agent_id,
+        "did": did,
+        "trust_level": agent.get("level", "verified"),
+        "public_key": agent.get("public_key"),
+        "visibility": agent.get("visibility", "public"),
+        "registry_id": registry_id,
+    }
+    if matched_cap is not None:
+        entry["matched_capability"] = matched_cap
+    if agent.get("protocol"):
+        entry["protocol"] = agent["protocol"]
+    if agent.get("endpoint"):
+        entry["endpoint"] = agent["endpoint"]
+
+    sl = agent.get("status_list")
+    if isinstance(sl, dict) and sl.get("id") is not None and sl.get("index") is not None:
+        base_ep = os.environ.get(
+            "CREDUENT_REGISTRY_ENDPOINT", "https://registry.enterprise.local"
+        ).rstrip("/")
+        sl_url = sl.get("url") or f"{base_ep}/statuslist/{sl['id']}"
+        entry["status_list"] = {
+            "id": f"{sl_url}#{sl['index']}",
+            "statusListIndex": str(sl["index"]),
+            "statusListCredential": sl_url,
+        }
+    return entry
+
+
 @router.get("/agents")
-def get_agents(request: Request):
+def get_agents(
+    request: Request,
+    capability: str | None = None,
+    protocol: str | None = None,
+    trust_level: str | None = None,
+    disclosure: str | None = None,
+    limit: int = 50,
+):
     check_rate_limit(request)
-    return list_agents()
+    mode = (disclosure or ("minimal" if capability else "full")).strip().lower()
+    if mode not in ("minimal", "full"):
+        raise HTTPException(
+            status_code=400, detail="disclosure must be 'minimal' or 'full'."
+        )
+    clamped_limit = max(1, min(limit, 100))
+    fleet_allowed = _is_fleet_authorized(request)
+    all_agents = list_agents()
+
+    if mode == "full" and not capability and not protocol and not trust_level:
+        return [
+            a
+            for a in all_agents
+            if a.get("visibility", "public") == "public" or fleet_allowed
+        ][:clamped_limit]
+
+    now_utc = datetime.now(timezone.utc)
+    cap_q = capability.strip().lower() if capability else None
+    proto_q = protocol.strip().lower() if protocol else None
+    trust_q = trust_level.strip().lower() if trust_level else None
+    registry_id = get_registry_id()
+
+    results = []
+    for agent in all_agents:
+        if not _is_agent_active(agent, now_utc):
+            continue
+        vis = (agent.get("visibility") or "public").lower()
+        if vis == "fleet" and not fleet_allowed:
+            continue
+        if proto_q and (agent.get("protocol") or "").lower() != proto_q:
+            continue
+        if trust_q and (agent.get("level") or "").lower() != trust_q:
+            continue
+
+        matched_cap: str | None = None
+        if cap_q:
+            caps = agent.get("capabilities") or []
+            matched_cap = next(
+                (c for c in caps if isinstance(c, str) and c.lower() == cap_q), None
+            )
+            if matched_cap is None:
+                continue
+
+        if mode == "minimal":
+            results.append(_project_least_disclosure(agent, matched_cap, registry_id))
+        else:
+            results.append(agent)
+
+        if len(results) >= clamped_limit:
+            break
+
+    if mode == "minimal":
+        return {
+            "agents": results,
+            "count": len(results),
+            "disclosure": "minimal",
+            "federated_nodes": [],
+        }
+    return results
 
 
 @router.post("/renew")

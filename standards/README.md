@@ -19,6 +19,7 @@ This directory contains the formal standards-track documents for the Creduent Pr
 | [CREDUENT-009](CREDUENT-009-domain-connect.md) | Automated DNS Provisioning via Domain Connect | Draft | 0.1 |
 | [CREDUENT-010](CREDUENT-010-statuslist.md) | StatusList Bitstring Revocation Standard | Active | 1.0 |
 | [CREDUENT-011](CREDUENT-011-w3c-vc.md) | W3C VC v2.0 Export & DID Compatibility Layer | Active | 1.0 |
+| [CREDUENT-012](CREDUENT-012-discovery.md) | Least-Disclosure Capability Discovery API | Active | 1.0 |
 
 ---
 
