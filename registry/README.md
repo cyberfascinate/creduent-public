@@ -4,7 +4,7 @@ Open-source, headless (API-only) Creduent Node registry package licensed under *
 
 ## Architecture & Security Controls
 
-- **Headless API-Only Surface:** Exposes JSON API routes (`/register`, `/attest`, `/verify`, `/renew`, `/revoke`, `/recovery/override`, `/attest/third-party`, `/attest/{agent_id}/endorsements`, `/challenge/{agent_id}`, `/verify-challenge`, `/webhook/*`, `/public-key`, `/health`, and `/.well-known/creduent-registry.json`) with no UI or Root-issuing authority.
+- **Headless API-Only Surface:** Exposes JSON API routes (`/register`, `/attest`, `/verify`, `/agents?capability=...`, `/ephemeral/verify`, `/attest/{agent_id}/vc`, `/attest/{agent_id}/facts`, `/statuslist/{list_id}`, `/renew`, `/revoke`, `/recovery/override`, `/attest/third-party`, `/attest/{agent_id}/endorsements`, `/challenge/{agent_id}`, `/verify-challenge`, `/webhook/*`, `/public-key`, `/health`, and `/.well-known/creduent-registry.json`) with no UI or Root-issuing authority.
 - **SOC 2 Tamper-Evident Audit Log (`audit_log.py`):** Appends registration, direct attestation, renewal, revocation, recovery, and third-party endorsement events to `CREDUENT_AUDIT_LOG_PATH` using SHA-256 hash chaining (`prev_hash -> entry_hash`). Verify chain integrity anytime via `GET /audit-log/verify`.
 - **Hardened Container:** Runs as non-root user `creduent` with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and `/health` healthcheck.
 - **Admin Multisig & IBRL:** Supports Ed25519 multisig quorum (`CREDUENT_ADMIN_MULTISIG_KEYS`, `CREDUENT_ADMIN_QUORUM`) alongside `CREDUENT-ADMIN-KEY`, SSRF URL validation, and Identity-Based Rate Limiting (IBRL).
@@ -24,10 +24,10 @@ Open-source, headless (API-only) Creduent Node registry package licensed under *
 4. Launch the container stack (or pull the prebuilt multi-arch image from GHCR / Docker Hub):
    ```bash
    docker compose up -d --build
-   # Or pull prebuilt v2.7.0 image directly:
-   docker pull ghcr.io/idevsec/creduent:2.7.0
+   # Or pull prebuilt v2.8.0 image directly:
+   docker pull ghcr.io/idevsec/creduent:2.8.0
    # Docker Hub mirror:
-   docker pull idevsec/creduent:2.7.0
+   docker pull idevsec/creduent:2.8.0
    ```
 5. Verify federation metadata and health:
    ```bash
