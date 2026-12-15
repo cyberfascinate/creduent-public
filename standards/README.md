@@ -21,6 +21,7 @@ This directory contains the formal standards-track documents for the Creduent Pr
 | [CREDUENT-011](CREDUENT-011-w3c-vc.md) | W3C VC v2.0 Export & DID Compatibility Layer | Active | 1.0 |
 | [CREDUENT-012](CREDUENT-012-discovery.md) | Least-Disclosure Capability Discovery API | Active | 1.0 |
 | [CREDUENT-013](CREDUENT-013-ephemeral-pointers.md) | Ephemeral Subagent Pointer Resolution | Active | 1.0 |
+| [CREDUENT-015](CREDUENT-015-http-signatures.md) | Wire-Level HTTP Message Signatures Profile (RFC 9421) | Active | 1.0 |
 
 ---
 
