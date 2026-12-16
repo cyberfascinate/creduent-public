@@ -121,7 +121,36 @@ def check_rate_limit(request: Request, agent_id: str | None = None):
 
 
 def verify_admin_authorization(request: Request, payload_for_sig: str = ""):
-    """Enforces legacy CREDUENT-ADMIN-KEY or Ed25519 multisig quorum authorization."""
+    """Enforces OIDC EdDSA Bearer JWT, legacy CREDUENT-ADMIN-KEY, or Ed25519 multisig quorum authorization."""
+    auth_header = request.headers.get("Authorization") or ""
+    if auth_header.startswith("Bearer "):
+        bearer_token = auth_header[7:].strip()
+        oidc_pub_env = os.environ.get("CREDUENT_OIDC_ADMIN_PUBKEY", "").strip()
+        try:
+            from registry.oauth import load_ed25519_public_key, verify_eddsa_jwt
+            from registry.signer import get_registry_public_key
+
+            pub_obj = (
+                load_ed25519_public_key(oidc_pub_env)
+                if oidc_pub_env
+                else get_registry_public_key()
+            )
+            if pub_obj is not None:
+                ok, claims = verify_eddsa_jwt(bearer_token, pub_obj)
+                if ok and claims:
+                    scopes = set(str(claims.get("scope") or "").split())
+                    allowed_subs_env = os.environ.get("CREDUENT_OIDC_ADMIN_SUBJECTS", "").strip()
+                    allowed_subs = (
+                        {s.strip() for s in allowed_subs_env.split(",") if s.strip()}
+                        if allowed_subs_env
+                        else None
+                    )
+                    sub = claims.get("sub")
+                    if "creduent:admin" in scopes and (allowed_subs is None or sub in allowed_subs):
+                        return
+        except Exception:
+            pass
+
     configured_key = os.environ.get("CREDUENT_ADMIN_KEY", "").strip()
     provided_key = (
         request.headers.get("CREDUENT-ADMIN-KEY")
@@ -957,6 +986,108 @@ def get_status_list(list_id: str, request: Request, response: Response):
     sl = sign_status_list(list_id, indices)
     response.headers["Cache-Control"] = "public, max-age=60, s-maxage=300"
     return sl
+
+
+@router.get("/.well-known/creduent-oauth.json")
+def get_well_known_oauth_cimd():
+    """Publishes CREDUENT-016 OAuth Client ID Metadata Document (CIMD)."""
+    from registry.oauth import build_registry_cimd
+    from registry.signer import get_registry_public_key
+
+    pubkey = get_registry_public_key()
+    if not pubkey:
+        raise HTTPException(status_code=500, detail="Registry public key not configured")
+    endpoint = os.environ.get("CREDUENT_REGISTRY_ENDPOINT", "https://creduent.idevsec.com")
+    return build_registry_cimd(endpoint=endpoint, public_key=pubkey)
+
+
+@router.post("/oauth/token")
+async def oauth_token_exchange(request: Request):
+    """CREDUENT-016 RFC 8693 OAuth 2.0 Token Exchange endpoint."""
+    import base64 as _b64
+    import json as _json
+    from creduent.delegation import verify_delegation_chain
+    from registry.oauth import (
+        OAUTH_ACCESS_TOKEN_TYPE,
+        RFC8693_GRANT_TYPE,
+        issue_eddsa_jwt,
+    )
+    from registry.signer import get_registry_private_key
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        body = await request.json()
+    else:
+        form = await request.form()
+        body = dict(form)
+
+    if body.get("grant_type") != RFC8693_GRANT_TYPE:
+        raise HTTPException(status_code=400, detail="unsupported_grant_type")
+
+    subject_token = body.get("subject_token")
+    if not subject_token or not isinstance(subject_token, str):
+        raise HTTPException(status_code=400, detail="invalid_request: missing subject_token")
+
+    raw_tok = subject_token.strip()
+    try:
+        if not raw_tok.startswith("{") and not raw_tok.startswith("["):
+            raw_tok = _b64.b64decode(raw_tok).decode("utf-8")
+        parsed = _json.loads(raw_tok)
+        cdt_chain = parsed if isinstance(parsed, list) else [parsed]
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid_request: malformed subject_token")
+
+    trusted_keys: dict = {}
+    root_delegator = cdt_chain[0].get("delegator") if cdt_chain else None
+    if root_delegator:
+        record = get_attestation(root_delegator)
+        if record and record.get("public_key"):
+            trusted_keys[root_delegator] = record["public_key"]
+
+    del_res = verify_delegation_chain(cdt_chain=cdt_chain, trusted_public_keys=trusted_keys)
+    if not del_res.valid:
+        raise HTTPException(
+            status_code=403,
+            detail=f"invalid_grant: {del_res.error or del_res.error_code or 'delegation invalid'}",
+        )
+
+    priv = get_registry_private_key()
+    if not priv:
+        raise HTTPException(status_code=500, detail="Registry private key not configured")
+
+    allowed_caps = list(del_res.allowed_capabilities or [])
+    req_scope = body.get("scope")
+    if req_scope:
+        requested = [s for s in str(req_scope).split() if s]
+        granted_scopes = [s for s in requested if not allowed_caps or s in allowed_caps]
+    else:
+        granted_scopes = allowed_caps
+
+    actor_chain = [tok.get("delegator") for tok in cdt_chain if tok.get("delegator")]
+    if del_res.leaf_delegate:
+        actor_chain.append(del_res.leaf_delegate)
+
+    endpoint = os.environ.get("CREDUENT_REGISTRY_ENDPOINT", "https://creduent.idevsec.com").rstrip("/")
+    audience = str(body.get("audience") or body.get("resource") or endpoint)
+    subject = str(del_res.leaf_delegate or del_res.root_delegator or "creduent://unknown/agent")
+
+    access_token = issue_eddsa_jwt(
+        issuer=endpoint,
+        subject=subject,
+        audience=audience,
+        scopes=granted_scopes,
+        private_key=priv,
+        kid="creduent://creduent/registry",
+        actor_chain=actor_chain,
+        ttl_seconds=300,
+    )
+    return {
+        "access_token": access_token,
+        "issued_token_type": OAUTH_ACCESS_TOKEN_TYPE,
+        "token_type": "Bearer",
+        "expires_in": 300,
+        "scope": " ".join(granted_scopes),
+    }
 
 
 app.include_router(router)
