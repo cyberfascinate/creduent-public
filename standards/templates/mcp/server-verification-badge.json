@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Creduent MCP Marketplace x-creduent Extension",
+  "type": "object",
+  "required": ["agent_id", "domain", "well_known_url"],
+  "properties": {
+    "agent_id": { "type": "string", "pattern": "^creduent://[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$" },
+    "domain": { "type": "string" },
+    "well_known_url": { "type": "string", "format": "uri" },
+    "badge_url": { "type": "string", "format": "uri" },
+    "resolver_url": { "type": "string", "format": "uri" },
+    "tool_schema_hash": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" }
+  }
+}
