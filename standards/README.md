@@ -23,6 +23,7 @@ This directory contains the formal standards-track documents for the Creduent Pr
 | [CREDUENT-013](CREDUENT-013-ephemeral-pointers.md) | Ephemeral Subagent Pointer Resolution | Active | 1.0 |
 | [CREDUENT-014](CREDUENT-014-policy-enforcement.md) | In-Process Policy Enforcement & Gateway Templates (APO) | Active | 1.0 |
 | [CREDUENT-015](CREDUENT-015-http-signatures.md) | Wire-Level HTTP Message Signatures Profile (RFC 9421) | Active | 1.0 |
+| [CREDUENT-016](CREDUENT-016-oauth-bridge.md) | RFC 8693 OAuth 2.0 Token Exchange Bridge & CIMD | Active | 1.0 |
 | [DID-CREDUENT](DID-CREDUENT-METHOD.md) | `did:creduent` DID Method Specification | Active | 1.0 |
 
 ---
