@@ -55,12 +55,12 @@ Bearer tokens and static API keys can be intercepted, logged, or replayed from u
 
 ## 4. Signature Base Construction (RFC 9421 Section 2.5)
 
-The signature base is an ASCII string constructed from the covered components in exact list order, one line per component, followed by the `"@signature-params"` line with **no trailing newline**:
+The signature base is an ASCII string constructed from the covered components in exact list order, one line per component, followed by the `"@signature-params"` line with **no trailing newline** (for example, over raw request body `{"invoice_id":"inv-42"}`):
 
 ```text
 "@method": POST
 "@target-uri": https://mcp.acme.com/v1/tools/invoice
-"content-digest": sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:
+"content-digest": sha-256=:/EpqTwCmMJWec/vV00pruoQR7UF0we5yMLVqQ/AN1D8=:
 "@signature-params": ("@method" "@target-uri" "content-digest");created=1765840000;keyid="creduent://acme.com/orchestrator";alg="ed25519";nonce="9f8e7d6c5b4a";tag="creduent-agent-http"
 ```
 

@@ -165,7 +165,7 @@ This receipt allows auditors to prove retroactively that a specific version of a
 {
   "receipt_id": "urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
   "timestamp": "2026-07-04T08:42:00Z",
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "agent_public_key": "ed25519:hArTvbITJ2jirL...",
   "aph": "sha256:d8b2d184...",
   "observability": {

@@ -59,7 +59,7 @@ Register an agent and obtain a `verified` attestation.
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "domain": "example.com",
   "agent_json_url": "https://example.com/.well-known/agent.json"
 }
@@ -76,7 +76,7 @@ Register an agent and obtain a `verified` attestation.
 ```json
 {
   "success": true,
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "attestation": { ... }
 }
 ```
@@ -99,7 +99,7 @@ Direct registration without DNS or endpoint verification. Results in `level: "un
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "domain": "example.com",
   "public_key": "ed25519:hArTvbITJ2jirL170IOSjcVvEvstC4s+RjYLu4chCwg="
 }
@@ -113,13 +113,13 @@ Direct registration without DNS or endpoint verification. Results in `level: "un
 
 Retrieve the active attestation for an agent.
 
-**Path Parameter:** `agent_id` is the URI-encoded `agent://namespace/name` string.
+**Path Parameter:** `agent_id` is the URI-encoded `creduent://namespace/name` string (legacy `agent://` URIs remain accepted for backward compatibility).
 
 **Success Response (200):**
 ```json
 {
-  "agent_id": "agent://example/mybot",
-  "issuer": "agent://creduent/registry",
+  "agent_id": "creduent://example/mybot",
+  "issuer": "creduent://creduent/registry",
   "level": "verified",
   "issued_at": "2026-05-30T00:00:00Z",
   "expires_at": "2026-06-29T00:00:00Z",
@@ -176,7 +176,7 @@ Revoke an agent's attestation.
 ```json
 {
   "success": true,
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "level": "revoked"
 }
 ```
@@ -199,7 +199,7 @@ Upgrade the attestation level of an existing agent.
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "level": "verified"
 }
 ```
@@ -209,8 +209,8 @@ Valid levels: `"unverified"`, `"verified"`, `"trusted"`.
 **Success Response (200 OK):**
 ```json
 {
-  "agent_id": "agent://example/mybot",
-  "issuer": "agent://creduent/registry",
+  "agent_id": "creduent://example/mybot",
+  "issuer": "creduent://creduent/registry",
   "level": "verified",
   "issued_at": "2026-05-30T00:00:00Z",
   "expires_at": "2027-05-30T00:00:00Z",
@@ -238,7 +238,7 @@ Renew an attestation before it expires.
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "new_expires_at": "2028-05-30T00:00:00Z",
   "signature": "<base64_signature>"
 }
@@ -247,7 +247,7 @@ Renew an attestation before it expires.
 The `signature` MUST be computed using one of the following formats:
 - **JCS Canonicalized Dictionary (Modern Standard)**: The request fields `agent_id` and `new_expires_at` formatted as a JSON object and canonicalized via RFC 8785:
   ```json
-  {"agent_id":"agent://example/mybot","new_expires_at":"2028-05-30T00:00:00Z"}
+  {"agent_id":"creduent://example/mybot","new_expires_at":"2028-05-30T00:00:00Z"}
   ```
 - **Pipe-Delimited String (Deprecated Fallback)**: The UTF-8 string `agent_id|new_expires_at`.
 
@@ -269,7 +269,7 @@ Register a webhook URL for lifecycle event notifications.
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "webhook_url": "https://example.com/hooks/creduent",
   "signature": "<base64_signature>"
 }
@@ -278,15 +278,15 @@ Register a webhook URL for lifecycle event notifications.
 The `signature` MUST be computed using one of the following formats:
 - **JCS Canonicalized Dictionary (Modern Standard)**: The request fields `agent_id` and `webhook_url` formatted as a JSON object and canonicalized via RFC 8785:
   ```json
-  {"agent_id":"agent://example/mybot","webhook_url":"https://example.com/hooks/creduent"}
+  {"agent_id":"creduent://example/mybot","webhook_url":"https://example.com/hooks/creduent"}
   ```
-- **Pipe-Delimited String (Deprecated Fallback)**: The UTF-8 string `agent_id|webhook_url` (e.g. `"agent://example/mybot|https://example.com/hooks/creduent"`).
+- **Pipe-Delimited String (Deprecated Fallback)**: The UTF-8 string `agent_id|webhook_url` (e.g. `"creduent://example/mybot|https://example.com/hooks/creduent"`).
 
 **Success Response (200):**
 ```json
 {
   "success": true,
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "webhook_url": "https://example.com/hooks/creduent",
   "webhook_secret": "whsec_8f3a2b1c...9e0d"
 }
@@ -304,7 +304,7 @@ Retrieve the registered webhook URL for an agent.
 **Success Response (200):**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "webhook_url": "https://example.com/hooks/creduent"
 }
 ```
@@ -336,7 +336,7 @@ Returns the developer dashboard HTML UI. Available at `creduent.idevsec.com/dash
 
 ### 3.11 GET /resolver
 
-Returns the `agent://` URI resolver UI. Available at `creduent.idevsec.com/resolver`.
+Returns the `creduent://` URI resolver UI. Available at `creduent.idevsec.com/resolver`.
 
 ---
 
@@ -344,16 +344,16 @@ Returns the `agent://` URI resolver UI. Available at `creduent.idevsec.com/resol
 
 Generate a cryptographic challenge to initiate the authentication process.
 
-**Path Parameter:** `agent_id` is the URI-encoded `agent://namespace/name` string.
+**Path Parameter:** `agent_id` is the URI-encoded `creduent://namespace/name` string (legacy `agent://` URIs remain accepted for backward compatibility).
 
 **Success Response (200):**
 ```json
 {
-  "agent_id": "agent://cyberhavox/havox-ai",
+  "agent_id": "creduent://cyberhavox/havox-ai",
   "challenge": "8f3a...b2c9",
   "nonce": "e4f8...1a2b",
   "expires_at": "2026-05-31T05:25:00Z",
-  "issuer": "agent://creduent/registry"
+  "issuer": "creduent://creduent/registry"
 }
 ```
 
@@ -366,7 +366,7 @@ Verify the signed challenge and return a short-lived proof token.
 **Request:**
 ```json
 {
-  "agent_id": "agent://cyberhavox/havox-ai",
+  "agent_id": "creduent://cyberhavox/havox-ai",
   "nonce": "e4f8...1a2b",
   "signature": "<base64_signature>"
 }
@@ -377,12 +377,12 @@ Verify the signed challenge and return a short-lived proof token.
 **Success Response (200):**
 ```json
 {
-  "agent_id": "agent://cyberhavox/havox-ai",
+  "agent_id": "creduent://cyberhavox/havox-ai",
   "verified": true,
   "level": "verified",
   "proof_token": "<base64_proof_token>",
   "valid_until": "2026-05-31T06:20:00Z",
-  "issuer": "agent://creduent/registry"
+  "issuer": "creduent://creduent/registry"
 }
 ```
 
@@ -408,7 +408,7 @@ Emergency key rotation/recovery via out-of-band DNS verification.
 **Request:**
 ```json
 {
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "domain": "example.com",
   "new_public_key": "ed25519:new_public_key_base64"
 }
@@ -422,8 +422,8 @@ Emergency key rotation/recovery via out-of-band DNS verification.
 **Success Response (200 OK):**
 ```json
 {
-  "agent_id": "agent://example/mybot",
-  "issuer": "agent://creduent/registry",
+  "agent_id": "creduent://example/mybot",
+  "issuer": "creduent://creduent/registry",
   "level": "unverified",
   "issued_at": "2026-06-23T00:00:00Z",
   "expires_at": "2026-07-23T00:00:00Z",

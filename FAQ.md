@@ -44,15 +44,15 @@ Ed25519 produces short, fast, and secure signatures. Keys are 32 bytes. Signatur
 
 JSON is not canonical by default. Two JSON parsers can produce different byte sequences for the same logical object. JCS defines a deterministic serialization: properties are sorted lexicographically, whitespace is removed, and number formatting is normalized. This ensures the signed byte sequence is reproducible across all conforming implementations.
 
-### What is the agent:// URI scheme?
+### What is the creduent:// URI scheme?
 
 A URI scheme for globally unique agent identifiers:
 
 ```
-agent://<namespace>/<agent-name>
+creduent://<namespace>/<agent-name>
 ```
 
-For example: `agent://example/mybot`. The namespace typically corresponds to the organization or domain. The agent-name is unique within that namespace.
+For example: `creduent://example/mybot`. The namespace typically corresponds to the organization or domain. The agent-name is unique within that namespace. *(Legacy `agent://` URIs remain accepted for backward compatibility per [CREDUENT-004](standards/CREDUENT-004-uri-resolution.md).)*
 
 ### Does Creduent have an expiry mechanism?
 
@@ -117,7 +117,7 @@ Immediately generate a new keypair, re-sign and re-publish a new `agent.json`, a
 
 ### Can someone register my agent ID before I do?
 
-Yes, in the current v1.0 protocol, namespace squatting is possible. The DNS TXT verification step mitigates this for `verified` attestations: only the owner of `example.com` can get a `verified` attestation for `agent://example/mybot`. Namespace ownership enforcement is planned for a future CIP (see [CREDUENT-005](standards/CREDUENT-005-federation.md)).
+Yes, in the current v1.0 protocol, namespace squatting is possible. The DNS TXT verification step mitigates this for `verified` attestations: only the owner of `example.com` can get a `verified` attestation for `creduent://example/mybot`. Namespace ownership enforcement is planned for a future CIP (see [CREDUENT-005](standards/CREDUENT-005-federation.md)).
 
 ### Is the registry API authenticated?
 
