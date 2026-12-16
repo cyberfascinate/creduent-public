@@ -1,0 +1,28 @@
+{
+  "policy_id": "bifrost-creduent-default",
+  "version": "1.0",
+  "default_effect": "deny",
+  "require_http_signature": true,
+  "require_delegation": true,
+  "min_trust_level": "verified",
+  "allowed_namespaces": ["acme.com"],
+  "denied_agents": [],
+  "rules": [
+    {
+      "id": "allow-readonly-tools",
+      "effect": "allow",
+      "actions": ["invoice.read", "audit.list", "health.*"],
+      "allowed_methods": ["GET", "POST"],
+      "required_capabilities": ["invoice.read"],
+      "max_reversibility": "read-only"
+    },
+    {
+      "id": "approve-external-writes",
+      "effect": "require_approval",
+      "actions": ["invoice.send", "payment.*"],
+      "allowed_methods": ["POST"],
+      "required_capabilities": ["invoice.write"],
+      "max_reversibility": "external-reversible"
+    }
+  ]
+}
