@@ -78,13 +78,18 @@ def test_enterprise_node_oauth_bridge_and_oidc_admin():
     assert claims["sub"] == sub_uri
     assert claims["act"]["sub"] == orch_uri
 
-    reg_priv = get_registry_private_key()
+    oidc_priv = ed25519.Ed25519PrivateKey.generate()
+    os.environ["CREDUENT_OIDC_ADMIN_PUBKEY"] = oidc_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+
     admin_jwt = issue_eddsa_jwt(
-        issuer="https://creduent.idevsec.com",
+        issuer="https://idp.enterprise.internal",
         subject="mailto:admin@idevsec.com",
         audience="https://creduent.idevsec.com",
         scopes=["creduent:admin"],
-        private_key=reg_priv,
+        private_key=oidc_priv,
     )
     assert (
         client.get("/audit-log/verify", headers={"Authorization": f"Bearer {admin_jwt}"}).status_code
@@ -92,13 +97,14 @@ def test_enterprise_node_oauth_bridge_and_oidc_admin():
     )
 
     non_admin_jwt = issue_eddsa_jwt(
-        issuer="https://creduent.idevsec.com",
+        issuer="https://idp.enterprise.internal",
         subject="mailto:user@acme.com",
         audience="https://creduent.idevsec.com",
         scopes=["invoice.read"],
-        private_key=reg_priv,
+        private_key=oidc_priv,
     )
     assert (
         client.get("/audit-log/verify", headers={"Authorization": f"Bearer {non_admin_jwt}"}).status_code
         == 403
     )
+

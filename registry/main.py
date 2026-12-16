@@ -123,31 +123,28 @@ def check_rate_limit(request: Request, agent_id: str | None = None):
 def verify_admin_authorization(request: Request, payload_for_sig: str = ""):
     """Enforces OIDC EdDSA Bearer JWT, legacy CREDUENT-ADMIN-KEY, or Ed25519 multisig quorum authorization."""
     auth_header = request.headers.get("Authorization") or ""
-    if auth_header.startswith("Bearer "):
+    oidc_pub_env = os.environ.get("CREDUENT_OIDC_ADMIN_PUBKEY", "").strip()
+    if auth_header.startswith("Bearer ") and oidc_pub_env:
         bearer_token = auth_header[7:].strip()
-        oidc_pub_env = os.environ.get("CREDUENT_OIDC_ADMIN_PUBKEY", "").strip()
         try:
             from registry.oauth import load_ed25519_public_key, verify_eddsa_jwt
-            from registry.signer import get_registry_public_key
 
-            pub_obj = (
-                load_ed25519_public_key(oidc_pub_env)
-                if oidc_pub_env
-                else get_registry_public_key()
-            )
-            if pub_obj is not None:
-                ok, claims = verify_eddsa_jwt(bearer_token, pub_obj)
-                if ok and claims:
-                    scopes = set(str(claims.get("scope") or "").split())
-                    allowed_subs_env = os.environ.get("CREDUENT_OIDC_ADMIN_SUBJECTS", "").strip()
-                    allowed_subs = (
-                        {s.strip() for s in allowed_subs_env.split(",") if s.strip()}
-                        if allowed_subs_env
-                        else None
-                    )
-                    sub = claims.get("sub")
-                    if "creduent:admin" in scopes and (allowed_subs is None or sub in allowed_subs):
-                        return
+            pub_obj = load_ed25519_public_key(oidc_pub_env)
+            expected_aud = os.environ.get(
+                "CREDUENT_REGISTRY_ENDPOINT", "https://creduent.idevsec.com"
+            ).rstrip("/")
+            ok, claims = verify_eddsa_jwt(bearer_token, pub_obj, expected_audience=expected_aud)
+            if ok and claims:
+                scopes = set(str(claims.get("scope") or "").split())
+                allowed_subs_env = os.environ.get("CREDUENT_OIDC_ADMIN_SUBJECTS", "").strip()
+                allowed_subs = (
+                    {s.strip() for s in allowed_subs_env.split(",") if s.strip()}
+                    if allowed_subs_env
+                    else None
+                )
+                sub = claims.get("sub")
+                if "creduent:admin" in scopes and (allowed_subs is None or sub in allowed_subs):
+                    return
         except Exception:
             pass
 
@@ -1040,8 +1037,10 @@ async def oauth_token_exchange(request: Request):
     trusted_keys: dict = {}
     root_delegator = cdt_chain[0].get("delegator") if cdt_chain else None
     if root_delegator:
+        if is_revoked(root_delegator):
+            raise HTTPException(status_code=403, detail="invalid_grant: root delegator is revoked")
         record = get_attestation(root_delegator)
-        if record and record.get("public_key"):
+        if record and record.get("public_key") and record.get("level") in ("verified", "trusted"):
             trusted_keys[root_delegator] = record["public_key"]
 
     del_res = verify_delegation_chain(cdt_chain=cdt_chain, trusted_public_keys=trusted_keys)
@@ -1055,10 +1054,13 @@ async def oauth_token_exchange(request: Request):
     if not priv:
         raise HTTPException(status_code=500, detail="Registry private key not configured")
 
-    allowed_caps = list(del_res.allowed_capabilities or [])
+    reserved_admin_scopes = {"creduent:admin", "registry:admin", "admin"}
+    allowed_caps = [
+        c for c in (del_res.allowed_capabilities or []) if c not in reserved_admin_scopes
+    ]
     req_scope = body.get("scope")
     if req_scope:
-        requested = [s for s in str(req_scope).split() if s]
+        requested = [s for s in str(req_scope).split() if s and s not in reserved_admin_scopes]
         granted_scopes = [s for s in requested if not allowed_caps or s in allowed_caps]
     else:
         granted_scopes = allowed_caps
