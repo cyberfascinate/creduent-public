@@ -5,4 +5,5 @@ dnspython>=2.6.0
 upstash-redis>=1.1.0
 cryptography>=42.0.0
 pydantic>=2.7.0
+python-multipart>=0.0.9
 
