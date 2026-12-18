@@ -1,0 +1,27 @@
+# CREDUENT-014 Envoy HTTP RBAC + CEL Reference Template
+# Enforces RFC 9421 / CREDUENT-015 Signature headers and CREDUENT-007 CDT presentation.
+name: creduent_gateway_rbac
+typed_config:
+  "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+  rules:
+    action: ALLOW
+    policies:
+      creduent-signed-agent-request:
+        permissions:
+          - and_rules:
+              rules:
+                - header:
+                    name: signature-input
+                    present_match: true
+                - header:
+                    name: signature
+                    present_match: true
+        principals:
+          - any: true
+        condition:
+          cel_expr:
+            expr: >
+              has(request.headers['signature-input']) &&
+              request.headers['signature-input'].contains('keyid="creduent://') &&
+              request.headers['signature-input'].contains('alg="ed25519"') &&
+              (request.method == 'GET' || has(request.headers['content-digest']))

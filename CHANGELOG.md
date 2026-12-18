@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-18
+
+### Added
+- **Two-Tier Delegation Grants & Two-Issuer Authority (`CREDUENT-007` §12)**: Added `ConsentGrant` (human user -> orchestrator) + CDT attenuation + `Effective Authority = C_platform intersect S_grant intersect S_cdt`.
+- **In-Process Policy Enforcement & Gateway Templates (`CREDUENT-014` Active v1.0)**: Published `standards/CREDUENT-014-policy-enforcement.md` and `standards/templates/gateway/` (`creduent.rego`, `envoy-cel.yaml`, `kong-creduent.yaml`, `bifrost-policy.json`).
+- **Wire-Level HTTP Message Signatures Profile (`CREDUENT-015` Active v1.0)**: Published `standards/CREDUENT-015-http-signatures.md` for RFC 9421 + RFC 9530 `Content-Digest` signing with `creduent://` `keyid` and anti-replay nonces.
+- **RFC 8693 OAuth 2.0 Token Exchange Bridge & CIMD (`CREDUENT-016` Active v1.0)**: Published `standards/CREDUENT-016-oauth-bridge.md` and synced `POST /oauth/token`, `GET /.well-known/creduent-oauth.json`, and OIDC Bearer JWT admin validation in `registry/`.
+- **MCP Marketplace Verification Templates**: Added `standards/templates/mcp/` (`creduent-mcp-marketplace.md`, `server-verification-badge.json`).
+
 ## [2.8.0] - 2026-12-08
 
 ### Added

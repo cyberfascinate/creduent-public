@@ -35,7 +35,7 @@ Requests processed by an IBRL-compliant middleware MUST be categorized into four
 Every HTTP response processed by IBRL middleware MUST include standardized rate limit headers:
 
 ```http
-X-Creduent-Agent-ID: agent://idevsec/steward
+X-Creduent-Agent-ID: creduent://idevsec/steward
 X-RateLimit-Limit: 600
 X-RateLimit-Remaining: 598
 X-RateLimit-Reset: 1757454600
@@ -55,8 +55,8 @@ X-RateLimit-Reset: 1757454642
 
 {
   "error": "rate_limit_exceeded",
-  "message": "Rate limit exceeded for agent_id agent://idevsec/steward. Retry after 42 seconds.",
-  "agent_id": "agent://idevsec/steward",
+  "message": "Rate limit exceeded for agent_id creduent://idevsec/steward. Retry after 42 seconds.",
+  "agent_id": "creduent://idevsec/steward",
   "retry_after": 42
 }
 ```

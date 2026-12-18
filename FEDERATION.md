@@ -31,7 +31,7 @@ The Creduent v1.0 protocol already contains the structural foundations for feder
 Every attestation object contains:
 ```json
 {
-  "issuer": "agent://creduent/registry",
+  "issuer": "creduent://creduent/registry",
   ...
 }
 ```
@@ -42,9 +42,9 @@ In v1.0, this is always the Creduent reference registry. In a federated world, t
 
 The same algorithm used to verify `agent.json` documents is used to verify attestations. Any verifier that knows a registry's public key can independently verify any attestation that registry issued. This is already working in v1.0.
 
-**3. The `agent://` URI is not registry-scoped**
+**3. The `creduent://` URI is not registry-scoped**
 
-An agent's identity (`agent://example/mybot`) is independent of which registry attested it. The same agent can be attested by multiple registries, or migrate between registries, without changing its identity.
+An agent's identity (`creduent://example/mybot`) is independent of which registry attested it. The same agent can be attested by multiple registries, or migrate between registries, without changing its identity.
 
 **4. A registry's own identity is expressed as an `agent.json`**
 
@@ -60,7 +60,7 @@ The following items in v1.0 would need to be addressed to enable production fede
 |:---|:---|:---|
 | Registry URL | Hardcoded to `creduent.idevsec.com` in SDKs | SDKs accept configurable `baseUrl` option (already supported) |
 | Registry public key | Provided via `CREDUENT_REGISTRY_PUBKEY` env var | Discoverable via `/.well-known/creduent-registry.json` |
-| `issuer` in attestations | Always `"agent://creduent/registry"` | Already a variable field; verifiers must check dynamically |
+| `issuer` in attestations | Always `"creduent://creduent/registry"` | Already a variable field; verifiers must check dynamically |
 | Namespace ownership | No enforcement | DNS-based namespace binding (future CIP) |
 | Cross-registry revocation | Not propagated | Signed revocation events or revocation list endpoint |
 
@@ -73,15 +73,15 @@ IDevSec Root Registry
           |
           +-- Attests Registry A (my-org.com)
           |         |
-          |         +-- Attests agents: agent://my-org/*
+          |         +-- Attests agents: creduent://my-org/*
           |
           +-- Attests Registry B (enterprise.com)
           |         |
-          |         +-- Attests agents: agent://enterprise/*
+          |         +-- Attests agents: creduent://enterprise/*
           |
           +-- Attests Registry C (community.ai)
                     |
-                    +-- Attests agents: agent://community/*
+                    +-- Attests agents: creduent://community/*
 ```
 
 A verifier that trusts the IDevSec root registry can transitively trust attestations from any registry IDevSec has attested. The verification chain is:
@@ -116,11 +116,11 @@ Proposed structure:
 ```json
 {
   "version": "1.0",
-  "registry_id": "agent://my-org/registry",
+  "registry_id": "creduent://my-org/registry",
   "name": "My Org Creduent Registry",
   "public_key": "ed25519:<base64>",
   "endpoint": "https://registry.my-org.com",
-  "attested_by": "agent://creduent/registry",
+  "attested_by": "creduent://creduent/registry",
   "attested_at": "2026-05-30T00:00:00Z"
 }
 ```
@@ -131,10 +131,10 @@ Verifiers can bootstrap trust by fetching this document and verifying `attested_
 
 ## Namespace Federation: DNS-Based Ownership
 
-In a multi-registry world, `agent://myorg/*` should only be controllable by the owner of `myorg.com`. Proposed enforcement:
+In a multi-registry world, `creduent://myorg/*` should only be controllable by the owner of `myorg.com`. Proposed enforcement:
 
 ```
-_creduent-ns.myorg.com  TXT  "agent://myorg"
+_creduent-ns.myorg.com  TXT  "creduent://myorg"
 ```
 
 Any registry that issues attestations for agents in the `myorg` namespace SHOULD verify this DNS record before accepting the registration. This mirrors the per-agent DNS TXT verification already in CREDUENT-002.
@@ -157,13 +157,13 @@ import os
 os.environ["CREDUENT_REGISTRY_URL"] = "https://registry.my-org.internal"
 
 from creduent import register
-result = register(agent_id="agent://my-org/mybot", ...)
+result = register(agent_id="creduent://my-org/mybot", ...)
 ```
 
 **JavaScript:**
 ```typescript
 import { resolveAgent } from "@idevsec/creduent";
-const record = await resolveAgent("agent://my-org/mybot", {
+const record = await resolveAgent("creduent://my-org/mybot", {
   baseUrl: "https://registry.my-org.internal"
 });
 ```

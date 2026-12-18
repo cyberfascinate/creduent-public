@@ -70,7 +70,7 @@ Create a file called `draft_agent.json`:
 {
   "version": "2.0",
   "identity": {
-    "agent_id": "agent://example/mybot",
+    "agent_id": "creduent://example/mybot",
     "owner": "Example Corp",
     "keys": [
       {
@@ -181,7 +181,7 @@ In your DNS provider, add a TXT record:
 |:---|:---|
 | Name | `_creduent.example.com` |
 | Type | TXT |
-| Value | `agent://example/mybot` |
+| Value | `creduent://example/mybot` |
 | TTL | 3600 |
 
 **Verify propagation:**
@@ -191,7 +191,7 @@ dig TXT _creduent.example.com +short
 
 Expected output:
 ```
-"agent://example/mybot"
+"creduent://example/mybot"
 ```
 
 > DNS records can take up to 48 hours to propagate globally. The registry query will fail until the record is visible.
@@ -205,7 +205,7 @@ Expected output:
 curl -X POST https://creduent.idevsec.com/register \
   -H "Content-Type: application/json" \
   -d '{
-    "agent_id": "agent://example/mybot",
+    "agent_id": "creduent://example/mybot",
     "domain": "example.com",
     "agent_json_url": "https://example.com/.well-known/agent.json"
   }'
@@ -216,7 +216,7 @@ curl -X POST https://creduent.idevsec.com/register \
 from creduent import register
 
 result = register(
-    agent_id="agent://example/mybot",
+    agent_id="creduent://example/mybot",
     domain="example.com",
     agent_json_url="https://example.com/.well-known/agent.json"
 )
@@ -230,7 +230,7 @@ print("Attestation level:", result.attestation.get("level"))
 import { registerAgent } from "@idevsec/creduent";
 
 const result = await registerAgent({
-  agent_id: "agent://example/mybot",
+  agent_id: "creduent://example/mybot",
   domain: "example.com",
   public_key: "ed25519:<your-public-key>"
 });
@@ -242,7 +242,7 @@ console.log("Registered:", result.agent_id);
 ```json
 {
   "success": true,
-  "agent_id": "agent://example/mybot",
+  "agent_id": "creduent://example/mybot",
   "attestation": {
     "level": "verified",
     "issued_at": "2026-05-30T00:00:00Z",
@@ -257,14 +257,14 @@ console.log("Registered:", result.agent_id);
 
 **From command line:**
 ```bash
-creduent-verify agent-id --uri agent://example/mybot
+creduent-verify agent-id --uri creduent://example/mybot
 ```
 
 **From Python:**
 ```python
 from creduent import attest
 
-result = attest("agent://example/mybot")
+result = attest("creduent://example/mybot")
 print("Attested:", result.attested)
 print("Level:", result.level)
 ```
@@ -273,7 +273,7 @@ print("Level:", result.level)
 ```typescript
 import { verifyAgent } from "@idevsec/creduent";
 
-const isVerified = await verifyAgent("agent://example/mybot");
+const isVerified = await verifyAgent("creduent://example/mybot");
 console.log("Verified:", isVerified); // true
 ```
 
@@ -289,7 +289,7 @@ from creduent import challenge
 
 # Generate a signed proof using your private key
 proof = challenge.create_proof(
-    agent_id="agent://example/mybot",
+    agent_id="creduent://example/mybot",
     private_key_pem=open("private_key.pem").read()
 )
 
@@ -304,7 +304,7 @@ from creduent import challenge
 # Verify the proof token received from the agent
 is_valid = challenge.verify_proof(
     proof_token=proof["proof_token"],
-    agent_id="agent://example/mybot"
+    agent_id="creduent://example/mybot"
 )
 print("Is agent identity authentic?", is_valid)  # True
 ```
@@ -329,7 +329,7 @@ To expose `verify_agent` as a tool in your agent host:
 }
 ```
 
-Your agent host can now call `verify_agent("agent://example/mybot")` to get a full attestation report.
+Your agent host can now call `verify_agent("creduent://example/mybot")` to get a full attestation report.
 
 ---
 

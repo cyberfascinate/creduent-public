@@ -1,0 +1,27 @@
+# CREDUENT-014 Kong Gateway Declarative Config Template
+_format_version: "3.0"
+services:
+  - name: mcp-agent-upstream
+    url: https://mcp.acme.com
+    routes:
+      - name: creduent-protected-tools
+        paths:
+          - /v1/tools
+        plugins:
+          - name: request-validator
+            config:
+              version: draft4
+              allowed_content_types:
+                - application/json
+          - name: pre-function
+            config:
+              access:
+                - |
+                  local sig_input = kong.request.get_header("Signature-Input")
+                  local sig = kong.request.get_header("Signature")
+                  if not sig_input or not sig then
+                    return kong.response.exit(401, { error = "HTTP_SIG_MISSING", message = "Creduent RFC 9421 Signature required" })
+                  end
+                  if not string.find(sig_input, 'keyid="creduent://', 1, true) then
+                    return kong.response.exit(403, { error = "HTTP_SIG_KEY_NOT_FOUND", message = "creduent:// keyid required" })
+                  end

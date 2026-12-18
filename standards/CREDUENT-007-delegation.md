@@ -445,3 +445,48 @@ async function signDelegation(params: {
 }
 ```
 
+---
+
+## 12. Two-Tier Delegation Grants & Two-Issuer Authority Model
+
+Enterprise gateways and multi-agent orchestrators often separate **human consent** from **platform agent capability attestation**. CREDUENT-007 defines a Two-Tier Delegation Grant profile and formal Two-Issuer Authority Model to enforce least-privilege across both boundaries.
+
+### 12.1 Tier 1: User-to-Agent Consent Grant
+
+A **Consent Grant** (`grant_type: "user_consent"`) is a JCS-canonicalized (RFC 8785), Ed25519-signed object issued by a human principal or Identity Provider (`grantor`) authorizing a specific Creduent root agent (`agent_id`) to act within bounded `scopes`:
+
+```json
+{
+  "version": "1.0",
+  "grant_type": "user_consent",
+  "grant_id": "urn:uuid:7c3f4c8a-4e2b-4d7c-9c12-1a2b3c4d5e6f",
+  "issued_at": "2026-12-16T00:00:00Z",
+  "expires_at": "2026-12-16T01:00:00Z",
+  "grantor": "mailto:alice@acme.com",
+  "grantor_public_key": "ed25519:...",
+  "agent_id": "creduent://acme.com/orchestrator",
+  "scopes": ["invoice.read", "audit.log"],
+  "signature": "<base64_ed25519_signature>"
+}
+```
+
+### 12.2 Tier 2: Agent-to-Subagent Attenuation
+
+Once authorized by Tier 1, the root `agent_id` MAY delegate a narrower subset of actions to ephemeral or persistent subagents using standard Section 4 CDT chains (`cdt_chain`), subject to:
+1. **Grant-to-Chain Binding:** `cdt_chain[0].delegator` MUST equal `consent_grant.agent_id`.
+2. **Monotonic Attenuation:** Every hop in `cdt_chain` MUST satisfy Section 7.1 capability subsetting and Section 7.4 depth bounds (`<= 8` hops).
+
+### 12.3 Two-Issuer Authority Model
+
+Neither the platform attestation issuer nor the human consent issuer can unilaterally escalate privileges. Gateways MUST compute **Effective Authority** as the set intersection:
+
+$$\text{Effective Authority} = \mathcal{C}_{\text{platform}} \cap \mathcal{S}_{\text{grant}} \cap \mathcal{S}_{\text{cdt}}$$
+
+Where:
+- $\mathcal{C}_{\text{platform}}$ is the capability set attested in the agent's verified Creduent manifest (`creduent.json`).
+- $\mathcal{S}_{\text{grant}}$ is the verified `scopes` array in the User-to-Agent Consent Grant.
+- $\mathcal{S}_{\text{cdt}}$ is the attenuated `allowed_capabilities` of the leaf CDT in `cdt_chain` (equal to $\mathcal{S}_{\text{grant}}$ when `cdt_chain` is empty).
+
+If a requested `required_capability` is not present in $\text{Effective Authority}$, gateways MUST fail closed (`TWO_ISSUER_AUTHORITY_DENIED`).
+
+

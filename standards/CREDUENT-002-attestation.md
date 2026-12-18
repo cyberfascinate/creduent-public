@@ -34,8 +34,8 @@ A Creduent Attestation is a JSON document with the following fields:
 
 | Field | Type | Required | Description |
 |:---|:---|:---|:---|
-| `agent_id` | String | | The agent's globally unique URI (`agent://namespace/name`). |
-| `issuer` | String | | The attestation issuer's identity URI. MUST be `"agent://creduent/registry"` for official attestations. |
+| `agent_id` | String | | The agent's globally unique URI (`creduent://namespace/name`; legacy `agent://` URIs remain accepted for backward compatibility). |
+| `issuer` | String | | The attestation issuer's identity URI. MUST be `"creduent://creduent/registry"` for official attestations. |
 | `level` | String | | Trust level. One of: `"unverified"`, `"verified"`, `"trusted"`, `"revoked"`. |
 | `issued_at` | String | | RFC 3339 UTC timestamp of attestation issuance. |
 | `expires_at` | String | | RFC 3339 UTC timestamp when the attestation expires. |
@@ -47,8 +47,8 @@ A Creduent Attestation is a JSON document with the following fields:
 
 ```json
 {
- "agent_id": "agent://example/mybot",
- "issuer": "agent://creduent/registry",
+ "agent_id": "creduent://example/mybot",
+ "issuer": "creduent://creduent/registry",
  "level": "verified",
  "issued_at": "2026-05-30T00:00:00Z",
  "expires_at": "2026-06-29T00:00:00Z",
@@ -105,7 +105,7 @@ POST /register
 
 ```json
 {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "domain": "example.com",
  "agent_json_url": "https://example.com/.well-known/agent.json"
 }
@@ -116,10 +116,10 @@ POST /register
 ```json
 {
  "success": true,
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "attestation": {
- "agent_id": "agent://example/mybot",
- "issuer": "agent://creduent/registry",
+ "agent_id": "creduent://example/mybot",
+ "issuer": "creduent://creduent/registry",
  "level": "verified",
  "issued_at": "2026-05-30T00:00:00Z",
  "expires_at": "2026-06-29T00:00:00Z",
@@ -137,7 +137,7 @@ For programmatic and dashboard use, agents may register directly without providi
 **Request body:**
 ```json
 {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "domain": "example.com",
  "public_key": "ed25519:hArTvbITJ2jirL170IOSjcVvEvstC4s+RjYLu4chCwg="
 }
@@ -151,7 +151,7 @@ For programmatic and dashboard use, agents may register directly without providi
 GET /attest/{agent_id}
 ```
 
-URL-encodes the `agent://` URI. Returns the full attestation object for the specified agent.
+URL-encodes the `creduent://` URI. Returns the full attestation object for the specified agent.
 
 **Error Responses:**
 - `404 Not Found`: Agent not registered.
@@ -163,7 +163,7 @@ URL-encodes the `agent://` URI. Returns the full attestation object for the spec
 
 Clients MUST perform the following steps when validating an attestation received from a registry:
 
-1. **Confirm `issuer`** is `"agent://creduent/registry"` (or the known issuer for a federated registry).
+1. **Confirm `issuer`** is `"creduent://creduent/registry"` (or the known issuer for a federated registry).
 2. **Check `expires_at`:** Reject expired attestations.
 3. **Verify the registry signature:** Decode the `signature` field, remove it from the object, JCS-canonicalize the remainder, and verify the Ed25519 signature against the registry's known public key.
 4. **Cross-check `public_key`:** Confirm the attestation's `public_key` matches the public key in the agent's `agent.json`.
@@ -202,7 +202,7 @@ POST /renew
 Content-Type: application/json
 
 {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "new_expires_at": "2028-05-30T00:00:00Z",
  "signature": "<base64_signature>"
 }
@@ -213,7 +213,7 @@ The `signature` field MUST be an Ed25519 signature computed over one of the foll
 1. **JCS Canonicalized Dictionary (Recommended)**: A JSON object containing the renewal fields, canonicalized using RFC 8785 JSON Canonicalization Scheme (JCS):
  ```json
  {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "new_expires_at": "2028-05-30T00:00:00Z"
  }
  ```
@@ -221,7 +221,7 @@ The `signature` field MUST be an Ed25519 signature computed over one of the foll
  ```
  agent_id|new_expires_at
  ```
- For example: `"agent://example/mybot|2028-05-30T00:00:00Z"`
+ For example: `"creduent://example/mybot|2028-05-30T00:00:00Z"`
 
 The registry supports both formats during verification against the agent's registered `public_key`, then re-issues and re-signs the attestation with the updated `expires_at`.
 
@@ -238,7 +238,7 @@ POST /webhook/register
 Content-Type: application/json
 
 {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "webhook_url": "https://example.com/hooks/creduent",
  "signature": "<base64_signature>"
 }
@@ -249,7 +249,7 @@ The `signature` field MUST be computed over one of the following payload formats
 1. **JCS Canonicalized Dictionary (Recommended)**: A JSON object containing the webhook registration fields, canonicalized using RFC 8785 (JCS):
  ```json
  {
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "webhook_url": "https://example.com/hooks/creduent"
  }
  ```
@@ -269,7 +269,7 @@ The `signature` field MUST be computed over one of the following payload formats
 ```json
 {
  "event": "agent.expiry_warning",
- "agent_id": "agent://example/mybot",
+ "agent_id": "creduent://example/mybot",
  "domain": "example.com",
  "expires_at": "2027-05-30T00:00:00Z",
  "days_remaining": 28,
