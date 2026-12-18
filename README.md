@@ -10,6 +10,7 @@
 [![Python SDK](https://img.shields.io/pypi/v/creduent.svg?label=pip%20install%20creduent&color=blue)](https://pypi.org/project/creduent/)
 [![JS SDK](https://img.shields.io/npm/v/@idevsec/creduent.svg?label=npm%20install%20%40idevsec%2Fcreduent&color=blue)](https://www.npmjs.com/package/@idevsec/creduent)
 [![Rust SDK](https://img.shields.io/crates/v/creduent.svg?label=cargo%20add%20creduent&color=orange)](https://crates.io/crates/creduent)
+[![Go SDK](https://pkg.go.dev/badge/github.com/idevsec/creduent-go/v2.svg)](https://pkg.go.dev/github.com/idevsec/creduent-go/v2)
 
 **Creduent** is the open standard for cryptographic identity and trust verification of autonomous AI agents.
 It defines how agents publish signed identity documents (`creduent.json`, with legacy `agent.json` fallback), bind them to internet domains via DNS TXT records, and register with a public attestation registry.
@@ -107,13 +108,18 @@ npm install @idevsec/creduent
 cargo add creduent
 ```
 
+### Go SDK
+```bash
+go get github.com/idevsec/creduent-go/v2
+```
+
 ### CLI Tool
 ```bash
 npm install -g @idevsec/creduent-cli
 ```
 
-### Code-Execution Sandbox Guard (All 3 SDKs)
-All three SDKs (`creduent` Python, `@idevsec/creduent` JS/TS, and `creduent` Rust) ship `evaluate_sandbox_call` / `evaluateSandboxCall` to enforce host-side document verification, CDT delegation checks, SSRF URL pinning, admission gating, and host-signed `PoP` headers around sandboxed code execution (V8 isolates, containers, WASM). See [Example 20 in EXAMPLES.md](EXAMPLES.md#example-20-code-execution-sandbox-guard-rust-python-jsts).
+### Code-Execution Sandbox Guard (All 4 SDKs)
+All four SDKs (`creduent` Python, `@idevsec/creduent` JS/TS, `creduent` Rust, and `creduent-go` Go) ship `evaluate_sandbox_call` / `evaluateSandboxCall` / `EvaluateSandboxCall` to enforce host-side document verification, CDT delegation checks, SSRF URL pinning, admission gating, and host-signed `PoP` headers around sandboxed code execution (V8 isolates, containers, WASM). See [Example 20 in EXAMPLES.md](EXAMPLES.md#example-20-code-execution-sandbox-guard-rust-python-jsts).
 
 ## MCP Integration
 
@@ -223,6 +229,7 @@ Contributions to the Creduent Protocol standards and reference implementations a
 | Python SDK (PyPI) | https://pypi.org/project/creduent/ |
 | JavaScript SDK (npm) | https://www.npmjs.com/package/@idevsec/creduent |
 | Rust SDK (crates.io) | https://crates.io/crates/creduent |
+| Go SDK (pkg.go.dev) | https://pkg.go.dev/github.com/idevsec/creduent-go/v2 |
 | CLI Tool (npm) | https://www.npmjs.com/package/@idevsec/creduent-cli |
 
 ## Security & Hardening
@@ -252,4 +259,4 @@ Creduent's licensing model is designed to maximize community adoption and intero
 
 * **Protocol Specification:** The Creduent Protocol specifications (including standard documents `CREDUENT-001` through `CREDUENT-007` located in the `standards/` directory) are open, public-domain standards. Anyone is free to implement the protocol, build custom registries, or design compatible clients without any license restrictions or royalties.
 
-* **Reference Implementation, SDKs & CLIs:** All Creduent software assets (including the Python SDK (`creduent`), JavaScript/TypeScript SDK (`@idevsec/creduent`), Rust SDK (`creduent` on crates.io), CLI Tool (`@idevsec/creduent-cli`), MCP Server, and reference registry source code) are licensed under the **[Apache License 2.0](LICENSE)**.
+* **Reference Implementation, SDKs & CLIs:** All Creduent software assets (including the Python SDK (`creduent`), JavaScript/TypeScript SDK (`@idevsec/creduent`), Rust SDK (`creduent` on crates.io), Go SDK (`github.com/idevsec/creduent-go/v2`), CLI Tool (`@idevsec/creduent-cli`), MCP Server, and reference registry source code) are licensed under the **[Apache License 2.0](LICENSE)**.

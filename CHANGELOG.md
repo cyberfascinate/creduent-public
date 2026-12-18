@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Wire-Level HTTP Message Signatures Profile (`CREDUENT-015` Active v1.0)**: Published `standards/CREDUENT-015-http-signatures.md` for RFC 9421 + RFC 9530 `Content-Digest` signing with `creduent://` `keyid` and anti-replay nonces.
 - **RFC 8693 OAuth 2.0 Token Exchange Bridge & CIMD (`CREDUENT-016` Active v1.0)**: Published `standards/CREDUENT-016-oauth-bridge.md` and synced `POST /oauth/token`, `GET /.well-known/creduent-oauth.json`, and OIDC Bearer JWT admin validation in `registry/`.
 - **MCP Marketplace Verification Templates**: Added `standards/templates/mcp/` (`creduent-mcp-marketplace.md`, `server-verification-badge.json`).
+- **Go SDK (`creduent-go/v2`)**: Published pure-stdlib Go SDK (`github.com/idevsec/creduent-go/v2`) with full parity across `CREDUENT-001` through `CREDUENT-016` and `net/http` zero-trust gateway middleware.
+
+### Fixed
+- **Enterprise Node `POST /oauth/token`**: Added `python-multipart>=0.0.9` to `registry/requirements.txt` for Starlette form parsing.
 
 ## [2.8.0] - 2026-12-08
 
